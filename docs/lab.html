@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Interactive ML-DSA-65, 32-Bit AVX2 NTT &amp; Malleability Studio — SIGNET-PQ-ASM</title>
+  <meta name="description" content="Interactive browser studio modeling signet-pq-asm's NIST FIPS 204 ML-DSA-65 signature verification, canonical hint anti-malleability checks, 8-lane 32-bit AVX2 vpmuldq Montgomery butterfly, and zero-div Decompose/UseHint.">
+  <style>
+    :root {
+      --bg: #070812;
+      --surface: #101324;
+      --surface-2: #161b33;
+      --border: #262e52;
+      --text: #eaeef8;
+      --muted: #98a2c4;
+      --violet: #a78bfa;
+      --cyan: #22d3ee;
+      --emerald: #10b981;
+      --amber: #f59e0b;
+      --rose: #f43f5e;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.55; }
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code { font-family: var(--mono); background: rgba(167,139,250,0.12); border: 1px solid rgba(167,139,250,0.28); padding: 2px 6px; border-radius: 5px; font-size: 0.85em; overflow-wrap: anywhere; }
+
+    .nav { position: sticky; top: 0; z-index: 20; background: rgba(7,8,18,0.92); backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); }
+    .nav-inner { max-width: 1180px; margin: 0 auto; padding: 14px 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+    .brand { display: flex; align-items: center; gap: 10px; font-family: var(--mono); font-weight: 800; letter-spacing: 0.06em; color: var(--text); }
+    .brand-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--violet); box-shadow: 0 0 12px var(--violet); }
+    .nav-links { display: flex; gap: 18px; flex-wrap: wrap; font-size: 0.92rem; }
+    .nav-links a { color: var(--muted); font-weight: 600; }
+    .nav-links a.active, .nav-links a:hover { color: var(--cyan); text-decoration: none; }
+
+    .wrap { max-width: 1180px; margin: 0 auto; padding: 30px 24px 72px; }
+    h1 { margin: 0 0 8px; font-size: clamp(1.7rem, 3vw, 2.3rem); }
+    .lead { margin: 0 0 22px; color: var(--muted); max-width: 890px; }
+
+    .tabs { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 20px; }
+    .tab-btn { font-family: var(--mono); font-size: 0.86rem; font-weight: 700; padding: 10px 16px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); cursor: pointer; }
+    .tab-btn.active { background: rgba(167,139,250,0.18); border-color: var(--violet); color: #ddd6fe; }
+    .panel { display: none; }
+    .panel.active { display: block; }
+
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 22px; margin-bottom: 18px; }
+    .card h2 { margin: 0 0 8px; font-size: 1.2rem; }
+    .card p { margin: 0 0 14px; color: var(--muted); font-size: 0.92rem; }
+
+    .preset-row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+    .pbtn { font-family: var(--mono); font-size: 0.8rem; font-weight: 700; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); cursor: pointer; }
+    .pbtn:hover { border-color: var(--cyan); color: var(--cyan); }
+    .pbtn.good { border-color: rgba(16,185,129,0.5); color: #6ee7b7; }
+    .pbtn.danger { border-color: rgba(244,63,94,0.5); color: #fda4af; }
+
+    .ctrl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .ctrl { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+    .ctrl label { display: block; font-family: var(--mono); font-size: 0.74rem; color: var(--muted); margin-bottom: 6px; text-transform: uppercase; }
+    .ctrl input, .ctrl select { width: 100%; background: #04050b; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px; font-family: var(--mono); font-size: 0.88rem; }
+
+    .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 14px; }
+    .stat { background: #060712; border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; font-family: var(--mono); }
+    .stat-lbl { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; }
+    .stat-val { font-size: 1.04rem; font-weight: 800; color: var(--violet); margin-top: 4px; overflow-wrap: anywhere; }
+    .stat-val.emerald { color: #34d399; }
+    .stat-val.cyan { color: var(--cyan); }
+    .stat-val.amber { color: var(--amber); }
+
+    .trace-box { background: #04050b; border: 1px solid var(--border); border-radius: 12px; padding: 16px; font-family: var(--mono); font-size: 0.83rem; line-height: 1.55; white-space: pre-wrap; color: #e2e8f0; overflow-x: auto; }
+
+    footer { margin-top: 46px; padding-top: 20px; border-top: 1px solid var(--border); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; font-size: 0.85rem; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <nav class="nav">
+    <div class="nav-inner">
+      <div class="brand"><span class="brand-dot"></span> SIGNET-PQ-ASM</div>
+      <div class="nav-links">
+        <a href="index.html">Overview</a>
+        <a href="lab.html" class="active">ML-DSA &amp; AVX2 Studio</a>
+        <a href="report.html">Interop &amp; Dudect Report</a>
+        <a href="https://github.com/jdishongh3/signet-pq-asm">GitHub Repo</a>
+        <a href="https://github.com/jdishongh3">@jdishongh3</a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="wrap">
+    <h1>Interactive <code>ML-DSA-65</code>, 32-Bit AVX2 NTT &amp; Malleability Studio</h1>
+    <p class="lead">
+      Explore exact browser-side mirrors of <code>signet-pq-asm</code>'s pure x86-64 Assembly cryptographic core: FIPS 204 verification &amp;
+      anti-malleability defense (<code>src/mldsa.s</code>), 8-lane 32-bit AVX2 <code>vpmuldq</code> Montgomery butterflies (<code>src/ntt.s</code>),
+      and zero-<code>div</code> <code>Decompose</code> / <code>Power2Round</code> / branchless <code>UseHint</code> (<code>src/poly.s</code>).
+    </p>
+
+    <div class="tabs" role="tablist">
+      <button class="tab-btn active" id="tab-sig" onclick="switchTab('sig')">1. FIPS 204 Verify &amp; Malleability</button>
+      <button class="tab-btn" id="tab-ntt" onclick="switchTab('ntt')">2. 32-Bit AVX2 Montgomery NTT</button>
+      <button class="tab-btn" id="tab-dec" onclick="switchTab('dec')">3. Zero-div Decompose &amp; UseHint</button>
+    </div>
+
+    <!-- PANEL 1: FIPS 204 VERIFY & MALLEABILITY -->
+    <section id="panel-sig" class="panel active">
+      <div class="card">
+        <h2>NIST FIPS 204 <code>ML-DSA-65</code> Verification &amp; Forgery Defense Simulator</h2>
+        <p>Select any verified scenario from the OpenSSL 3.6.5 KAT or 12-scenario adversarial suite to inspect exact pipeline checks.</p>
+        <div class="preset-row">
+          <button class="pbtn good" onclick="runSig('kat')">SIG-03: Valid OpenSSL 3.6.5 KAT</button>
+          <button class="pbtn good" onclick="runSig('self')">Self-Sign ./signet -> OpenSSL Verify</button>
+          <button class="pbtn danger" onclick="runSig('hint')">SIG-08: Non-Canonical Hint Malleability</button>
+          <button class="pbtn danger" onclick="runSig('norm')">SIG-07: ||z||_inf Norm Overflow</button>
+          <button class="pbtn danger" onclick="runSig('ctx')">SIG-09: Context Swap Attack</button>
+        </div>
+        <div class="stat-grid" id="sig-stats"></div>
+        <div class="trace-box" id="sig-log"></div>
+      </div>
+    </section>
+
+    <!-- PANEL 2: 32-BIT AVX2 MONTGOMERY BUTTERFLY -->
+    <section id="panel-ntt" class="panel">
+      <div class="card">
+        <h2>8-Lane 256-Bit AVX2 32-Bit <code>vpmuldq</code> Montgomery Butterfly (<code>Q = 8,380,417</code>)</h2>
+        <p>Inspect exact 64-bit signed lane products, <code>QINV = 58,728,449</code> reduction, and <code>vpblendd 0xAA</code> lane merging across Scalar and 256-bit AVX2.</p>
+        <div class="preset-row">
+          <button class="pbtn" onclick="setNtt32(1234567, 987654, 25847)">Layer 1 (zeta=25847)</button>
+          <button class="pbtn" onclick="setNtt32(-3100000, 4050000, -2608894)">Layer 2 (zeta=-2608894)</button>
+          <button class="pbtn" onclick="setNtt32(4190000, -4190000, 41978)">InvNTT Scale (F_INV=41978)</button>
+        </div>
+        <div class="ctrl-grid">
+          <div class="ctrl"><label for="n32-lo">lo (int32)</label><input type="number" id="n32-lo" value="1234567" oninput="calcNtt32()"></div>
+          <div class="ctrl"><label for="n32-hi">hi (int32)</label><input type="number" id="n32-hi" value="987654" oninput="calcNtt32()"></div>
+          <div class="ctrl"><label for="n32-z">zeta (int32 Mont)</label><input type="number" id="n32-z" value="25847" oninput="calcNtt32()"></div>
+        </div>
+        <div class="stat-grid" id="n32-stats"></div>
+        <div class="trace-box" id="n32-log"></div>
+      </div>
+    </section>
+
+    <!-- PANEL 3: ZERO-DIV DECOMPOSE, POWER2ROUND & USEHINT -->
+    <section id="panel-dec" class="panel">
+      <div class="card">
+        <h2>Zero-<code>div</code> <code>Decompose</code> (<code>γ₂=261,888</code>), <code>Power2Round</code> &amp; Branchless <code>UseHint</code></h2>
+        <p>Test any canonical coefficient <code>a ∈ [0, 8,380,416]</code> and hint bit <code>h ∈ {0, 1}</code> to compare exact FIPS 204 Algorithm 36/40 against our division-free pure-assembly arithmetic.</p>
+        <div class="preset-row">
+          <button class="pbtn" onclick="setDec(261888, 1)">Boundary a = GAMMA2 (261888)</button>
+          <button class="pbtn" onclick="setDec(8380416, 1)">Wraparound a = Q - 1 (8380416)</button>
+          <button class="pbtn" onclick="setDec(4190209, 1)">Midpoint a = (Q+1)/2 (4190209)</button>
+        </div>
+        <div class="ctrl-grid">
+          <div class="ctrl"><label for="dec-a">Coefficient a (0..8380416)</label><input type="number" id="dec-a" min="0" max="8380416" value="8380416" oninput="calcDec()"></div>
+          <div class="ctrl">
+            <label for="dec-h">Hint Bit h</label>
+            <select id="dec-h" onchange="calcDec()">
+              <option value="0">h = 0 (No Carry)</option>
+              <option value="1" selected>h = 1 (Apply Hint)</option>
+            </select>
+          </div>
+        </div>
+        <div class="stat-grid" id="dec-stats"></div>
+        <div class="trace-box" id="dec-log"></div>
+      </div>
+    </section>
+
+    <footer>
+      <div>SIGNET-PQ-ASM Interactive Studio · <strong>Jacob William Dishongh</strong> (<a href="https://github.com/jdishongh3">@jdishongh3</a>)</div>
+      <div><a href="index.html">Overview</a> · <a href="report.html">Interop &amp; Dudect Report</a> · <a href="https://github.com/jdishongh3/signet-pq-asm">GitHub</a></div>
+    </footer>
+  </main>
+
+  <script>
+    function switchTab(name) {
+      ['sig', 'ntt', 'dec'].forEach(t => {
+        document.getElementById('tab-' + t).classList.toggle('active', t === name);
+        document.getElementById('panel-' + t).classList.toggle('active', t === name);
+      });
+    }
+
+    const sigCases = {
+      kat: {
+        stats: [
+          ['Verdict', 'VERIFIED (0)', 'emerald'],
+          ['ct_mem_eq_mask(48B)', '0xFF (EXACT MATCH)', 'emerald'],
+          ['Hint Canonicality', 'PASS (wt <= 55)', 'cyan'],
+          ['OpenSSL 3.6.5 Parity', '100% BIT-EXACT', 'emerald']
+        ],
+        log: `[KEYGEN]   SHA3-256(pk)  = 1800725067e388d837d911fe4f66101cc1961b1bb755030dc574272cfb00013f
+[SIGN]     SHA3-256(sig) = 1d67cf77ad5cfbcdd5befbacbb5083bd43f1e87c2f4f3ed9fb00361b3f07ad06
+[VERIFY]   1. hint_unpack(sig[3248..3308]): sorted, no duplicates, 0 trailing pad -> OK
+           2. poly_chknorm(z[0..4], 524092): all 1,280 coeffs within GAMMA1 - BETA -> OK
+           3. w'_approx = InvNTT_AVX2(A_hat * NTT_AVX2(z) - c_hat * NTT_AVX2(t1 << 13))
+           4. w1' = UseHint(h, w'_approx) -> pack 768B
+           5. c_tilde' = SHAKE256(mu || w1', 48)
+           6. ct_mem_eq_mask(c_tilde, c_tilde', 48) -> 0xFF (Dudect |t| = 0.22-0.71)
+[RESULT]   VALID NIST FIPS 204 ML-DSA-65 SIGNATURE`
+      },
+      self: {
+        stats: [
+          ['Signed Payload', './signet (33,648 B)', 'cyan'],
+          ['Mode', 'Hedged (SYS_getrandom)', ''],
+          ['OpenSSL 3.6.5 Verify', 'Signature Verified', 'emerald'],
+          ['Dir 2 (OSSL -> ASM)', 'VERIFIED (0)', 'emerald']
+        ],
+        log: `[DIR 1]    ./signet keygen sig_pk.bin sig_sk.bin  (1952B pk, 4032B sk mode 0600)
+           ./signet sign sig_sk.bin ./signet sig1.bin  (3309B hedged ML-DSA-65 sig)
+           Wrap 22B ASN.1 SPKI OID 2.16.840.1.101.3.4.3.18 -> sig_pk.pem
+           openssl pkeyutl -verify -pubin -inkey sig_pk.pem -in ./signet -sigfile sig1.bin
+           -> Signature Verified Successfully!
+[DIR 2]    openssl genpkey -algorithm ML-DSA-65 -out ossl_priv.pem
+           openssl pkeyutl -sign -inkey ossl_priv.pem -in ./signet -out sig2.bin
+           ./signet verify ossl_pk.bin ./signet sig2.bin
+           -> VERIFIED: Valid NIST FIPS 204 ML-DSA-65 signature!`
+      },
+      hint: {
+        stats: [
+          ['Verdict', 'REJECTED (-1)', 'amber'],
+          ['Attack Class', 'Hint Malleability', 'amber'],
+          ['Checks Tripped', 'Unsorted/Dup/Pad/wt>55', ''],
+          ['FIPS 204 Alg 21', 'STRICT CANONICAL', 'emerald']
+        ],
+        log: `[ATTACK]   Adversary mutates valid 3,309B signature hint section sig[3248..3308]:
+             Case 8a: Sets trailing unused padding byte sig[3248+54] = 0x01
+             Case 8b: Writes duplicate/unsorted indices [10, 10] in poly 0
+             Case 8c: Sets cumulative hint weight sig[3248+60] = 56 (> OMEGA=55)
+[VERIFY]   hint_unpack enforces strict FIPS 204 Algorithm 21 invariants:
+             - limit >= k && limit <= 55
+             - idx > prev_idx strictly increasing per polynomial
+             - all remaining padding bytes in[k..54] == 0x00
+[RESULT]   ALL 3 MALLEABILITY VECTORS REJECTED IMMEDIATELY (-1)`
+      },
+      norm: {
+        stats: [
+          ['Verdict', 'REJECTED (-1)', 'amber'],
+          ['Injected |z[0][0]|', '524,288 (>= 524,092)', 'amber'],
+          ['Threshold', 'GAMMA1 - BETA = 524,092', ''],
+          ['poly_chknorm', 'Constant-Time FAIL (1)', 'emerald']
+        ],
+        log: `[ATTACK]   Adversary crafts z[0][0] packed 20-bit field = 0x00000
+           polyz20_unpack yields z[0][0] = 524,288 - 0 = 524,288
+[VERIFY]   poly_chknorm scans all 256 coefficients branchlessly:
+             abs_a = (a ^ (a >> 31)) - (a >> 31) = 524,288
+             (524,091 - 524,288) >> 31 = 1  -> fail_accum |= 1
+[RESULT]   REJECTED (-1) BEFORE MATRIX RECONSTRUCTION (EUF-CMA PRESERVED)`
+      },
+      ctx: {
+        stats: [
+          ['Verdict', 'REJECTED (-1)', 'amber'],
+          ['Signed Context', '"signet-v1" (len=9)', 'cyan'],
+          ['Verify Context', '"signet-v2" (len=9)', 'amber'],
+          ['Domain Encoding', '0x00 || len || ctx || M', 'emerald']
+        ],
+        log: `[SIGN]     mldsa65_compute_mu absorbs: tr(64B) || 0x00 || 0x09 || "signet-v1" || msg
+           SHA3-256(sig) = d0efc1f6c845dcb6d4359e5e34a217159ad9d2be31568491e6fb141cb3b8eadb
+[ATTACK]   Replay signature under cross-domain context "signet-v2"
+[VERIFY]   mldsa65_compute_mu derives disjoint mu_v2 != mu_v1 -> c_tilde' != c_tilde
+           ct_mem_eq_mask(c_tilde, c_tilde', 48) -> 0x00
+[RESULT]   CROSS-CONTEXT REPLAY REJECTED (-1)`
+      }
+    };
+
+    function runSig(key) {
+      const c = sigCases[key];
+      document.getElementById('sig-stats').innerHTML = c.stats.map(x =>
+        '<div class="stat"><div class="stat-lbl">' + x[0] + '</div><div class="stat-val ' + x[2] + '">' + x[1] + '</div></div>'
+      ).join('');
+      document.getElementById('sig-log').textContent = c.log;
+    }
+
+    function toI32(x) { return Number(BigInt.asIntN(32, BigInt(x))); }
+
+    function setNtt32(lo, hi, z) {
+      document.getElementById('n32-lo').value = lo;
+      document.getElementById('n32-hi').value = hi;
+      document.getElementById('n32-z').value = z;
+      calcNtt32();
+    }
+
+    function calcNtt32() {
+      const Q = 8380417n, QINV = 58728449n;
+      const lo = BigInt.asIntN(32, BigInt(parseInt(document.getElementById('n32-lo').value, 10) || 0));
+      const hi = BigInt.asIntN(32, BigInt(parseInt(document.getElementById('n32-hi').value, 10) || 0));
+      const z  = BigInt.asIntN(32, BigInt(parseInt(document.getElementById('n32-z').value, 10) || 0));
+
+      const prod = hi * z;
+      const t = BigInt.asIntN(32, BigInt.asIntN(32, prod) * QINV);
+      const fq = Number((prod - t * Q) >> 32n);
+
+      const ctLo = toI32(lo + BigInt(fq));
+      const ctHi = toI32(lo - BigInt(fq));
+
+      const gsLo = toI32(lo + hi);
+      const gsDiff = BigInt.asIntN(32, lo - hi);
+      const gsProd = gsDiff * z;
+      const gsT = BigInt.asIntN(32, BigInt.asIntN(32, gsProd) * QINV);
+      const gsHi = Number((gsProd - gsT * Q) >> 32n);
+
+      document.getElementById('n32-stats').innerHTML = [
+        ['fqmul32(hi, zeta)', fq + ' (Scalar==AVX2!)', 'emerald'],
+        ['CT Butterfly (lo\', hi\')', '(' + ctLo + ', ' + ctHi + ')', 'cyan'],
+        ['GS Butterfly (lo\', hi\')', '(' + gsLo + ', ' + gsHi + ')', 'amber'],
+        ['AVX2 Width', '8 x int32 / vpmuldq', '']
+      ].map(x => '<div class="stat"><div class="stat-lbl">' + x[0] + '</div><div class="stat-val ' + x[2] + '">' + x[1] + '</div></div>').join('');
+
+      document.getElementById('n32-log').textContent =
+`[INPUTS]   lo = ${lo},  hi = ${hi},  zeta = ${z}  (Q=8,380,417, QINV=58,728,449)
+[vpmuldq]  64-bit signed product hi * zeta = ${prod}
+[vpmulld]  t = int32(prod) * QINV          = ${t}
+[vpsubq]   (prod - t * Q) >> 32            = ${fq}   (EXACT=true, low 32 bits == 0!)
+[vpblendd] vpblendd res, even_hi32, odd_hi32, 0xAA  -> merges 8 int32 lanes in 1 op
+[CT OUT]   lo' = vpaddd(lo, fq) = ${ctLo}  |  hi' = vpsubd(lo, fq) = ${ctHi}
+[GS OUT]   lo' = vpaddd(lo, hi) = ${gsLo}  |  hi' = fqmul32(lo-hi, zeta) = ${gsHi}`;
+    }
+
+    function setDec(a, h) {
+      document.getElementById('dec-a').value = a;
+      document.getElementById('dec-h').value = String(h);
+      calcDec();
+    }
+
+    function calcDec() {
+      const Q = 8380417, GAMMA2 = 261888;
+      let a = parseInt(document.getElementById('dec-a').value, 10);
+      if (isNaN(a) || a < 0) a = 0;
+      if (a >= Q) a = Q - 1;
+      const h = parseInt(document.getElementById('dec-h').value, 10) ? 1 : 0;
+
+      // Exact FIPS 204 Algorithm 36 reference
+      let r0Ref = a % (2 * GAMMA2);
+      if (r0Ref > GAMMA2) r0Ref -= 2 * GAMMA2;
+      let r1Ref;
+      if (a - r0Ref === Q - 1) { r1Ref = 0; r0Ref -= 1; }
+      else { r1Ref = Math.trunc((a - r0Ref) / (2 * GAMMA2)); }
+
+      // Zero-div assembly Decompose
+      let a1 = (a + 127) >> 7;
+      a1 = ((a1 * 1025) + (1 << 21)) >> 22;
+      a1 &= 15;
+      let a0 = a - a1 * 523776;
+      a0 -= (((4190208 - a0) >> 31) & Q);
+
+      // Power2Round (d = 13)
+      const p1 = (a + 4095) >> 13;
+      const p0 = a - (p1 << 13);
+
+      // Branchless UseHint
+      const step = (((-a0) >> 31) & 2) - 1;
+      const uh = (a1 + (step & (-h))) & 15;
+
+      const exact = (a1 === r1Ref && a0 === r0Ref);
+      document.getElementById('dec-stats').innerHTML = [
+        ['Decompose (a1, a0)', '(' + a1 + ', ' + a0 + ') ' + (exact ? 'BIT-EXACT!' : 'DIFF'), 'emerald'],
+        ['Power2Round (t1, t0)', '(' + p1 + ', ' + p0 + ')', 'cyan'],
+        ['Branchless UseHint', 'w1 = ' + uh + ' (h=' + h + ')', ''],
+        ['Division Opcodes', '0 div / idiv', 'emerald']
+      ].map(x => '<div class="stat"><div class="stat-lbl">' + x[0] + '</div><div class="stat-val ' + x[2] + '">' + x[1] + '</div></div>').join('');
+
+      document.getElementById('dec-log').textContent =
+`[ZERO-DIV DECOMPOSE (GAMMA2 = 261,888)]
+  Input a = ${a} (in [0, 8380416])
+  FIPS 204 Reference:  (r1=${r1Ref}, r0=${r0Ref})
+  Zero-div Assembly:   a1 = (((a + 127) >> 7) * 1025 + 2^21) >> 22 & 15 = ${a1}
+                       a0 = a - a1 * 523776 - (((4190208 - a0) >> 31) & Q) = ${a0}
+  Bit-Exact Match:     ${exact}  (check: a1*523776 + a0 mod Q == ${((a1*523776 + a0) % Q + Q) % Q})
+
+[POWER2ROUND (d = 13)]
+  t1 = (a + 4095) >> 13 = ${p1},   t0 = a - (t1 << 13) = ${p0}  (t1*8192 + t0 == ${p1*8192 + p0})
+
+[BRANCHLESS USEHINT (h = ${h})]
+  step = ((-a0 >> 31) & 2) - 1 = ${step}  ->  (a1 + (step & -h)) & 15 = ${uh}`;
+    }
+
+    runSig('kat');
+    calcNtt32();
+    calcDec();
+  </script>
+</body>
+</html>

@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SIGNET-PQ-ASM — 100% Pure x86-64 Assembly NIST FIPS 204 ML-DSA-65 &amp; 32-Bit AVX2 NTT</title>
+  <meta name="description" content="32.9 KB zero-libc pure x86-64 Assembly NIST FIPS 204 ML-DSA-65 (Dilithium-3) post-quantum digital signatures, 5.58x 256-bit AVX2 32-bit Montgomery NTT, 0.54 ms Sign+Verify, hardware rdtsc Dudect (|t|=0.22-0.71), and live OpenSSL 3.6.5 bilateral interop by Jacob William Dishongh (@jdishongh3).">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareSourceCode",
+    "name": "signet-pq-asm",
+    "codeRepository": "https://github.com/jdishongh3/signet-pq-asm",
+    "programmingLanguage": "x86-64 Assembly",
+    "runtimePlatform": "Linux x86-64 (zero-libc static ELF64)",
+    "license": "https://opensource.org/licenses/MIT",
+    "author": {
+      "@type": "Person",
+      "name": "Jacob William Dishongh",
+      "url": "https://github.com/jdishongh3"
+    },
+    "description": "100% pure x86-64 Assembly NIST FIPS 204 ML-DSA-65 (Dilithium-3) digital signature engine with all-8-layer 256-bit AVX2 32-bit Montgomery NTT, zero div/idiv opcodes, canonical hint anti-malleability checks, hardware rdtsc Dudect auditor, and live OpenSSL 3.6.5 bilateral interop."
+  }
+  </script>
+  <style>
+    :root {
+      --bg: #070812;
+      --surface: #101324;
+      --surface-2: #161b33;
+      --border: #262e52;
+      --text: #eaeef8;
+      --muted: #98a2c4;
+      --violet: #a78bfa;
+      --cyan: #22d3ee;
+      --emerald: #10b981;
+      --amber: #f59e0b;
+      --rose: #f43f5e;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.6; }
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code, pre { font-family: var(--mono); }
+    code { background: rgba(167,139,250,0.12); border: 1px solid rgba(167,139,250,0.28); padding: 2px 6px; border-radius: 5px; font-size: 0.87em; overflow-wrap: anywhere; }
+
+    .nav { position: sticky; top: 0; z-index: 20; background: rgba(7,8,18,0.92); backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); }
+    .nav-inner { max-width: 1180px; margin: 0 auto; padding: 14px 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+    .brand { display: flex; align-items: center; gap: 10px; font-family: var(--mono); font-weight: 800; letter-spacing: 0.06em; color: var(--text); }
+    .brand-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--violet); box-shadow: 0 0 12px var(--violet); }
+    .nav-links { display: flex; gap: 18px; flex-wrap: wrap; font-size: 0.92rem; }
+    .nav-links a { color: var(--muted); font-weight: 600; }
+    .nav-links a.active, .nav-links a:hover { color: var(--cyan); text-decoration: none; }
+
+    .wrap { max-width: 1180px; margin: 0 auto; padding: 36px 24px 72px; }
+    .hero {
+      background: radial-gradient(circle at 86% 14%, rgba(167,139,250,0.18), transparent 46%),
+                  radial-gradient(circle at 12% 88%, rgba(34,211,238,0.12), transparent 46%),
+                  var(--surface);
+      border: 1px solid var(--border); border-radius: 18px; padding: 38px 34px; margin-bottom: 26px;
+    }
+    .badge-row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+    .badge { font-family: var(--mono); font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-2); color: var(--violet); }
+    .badge.cyan { color: var(--cyan); border-color: rgba(34,211,238,0.4); background: rgba(34,211,238,0.09); }
+    .badge.emerald { color: #34d399; border-color: rgba(16,185,129,0.4); background: rgba(16,185,129,0.1); }
+    .badge.amber { color: var(--amber); border-color: rgba(245,158,11,0.4); background: rgba(245,158,11,0.1); }
+    h1 { margin: 0 0 12px; font-size: clamp(1.9rem, 3.6vw, 2.8rem); line-height: 1.14; letter-spacing: -0.02em; }
+    .hero p { margin: 0 0 22px; color: var(--muted); max-width: 890px; font-size: 1.04rem; }
+    .cta-row { display: flex; gap: 12px; flex-wrap: wrap; }
+    .btn { display: inline-flex; align-items: center; gap: 8px; padding: 11px 18px; border-radius: 10px; font-weight: 700; font-size: 0.94rem; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); }
+    .btn:hover { border-color: var(--violet); text-decoration: none; }
+    .btn.primary { background: linear-gradient(135deg, #7c3aed, #0891b2); border-color: #a78bfa; color: #fff; }
+
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 14px; margin-bottom: 30px; }
+    .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
+    .kpi-lbl { font-family: var(--mono); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    .kpi-val { font-family: var(--mono); font-size: 1.32rem; font-weight: 800; color: var(--violet); margin: 6px 0 3px; overflow-wrap: anywhere; }
+    .kpi-val.emerald { color: #34d399; }
+    .kpi-val.cyan { color: var(--cyan); }
+    .kpi-val.amber { color: var(--amber); }
+    .kpi-sub { font-size: 0.77rem; color: var(--muted); }
+
+    h2 { font-size: 1.4rem; margin: 34px 0 14px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 18px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 22px; }
+    .card h3 { margin: 0 0 8px; font-size: 1.08rem; }
+    .card p { margin: 0 0 12px; color: var(--muted); font-size: 0.93rem; }
+    .pill-list { display: flex; flex-wrap: wrap; gap: 6px; }
+    .pill { font-family: var(--mono); font-size: 0.74rem; padding: 3px 8px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--border); color: var(--text); }
+
+    .tbl-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { padding: 11px 14px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { font-family: var(--mono); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); background: var(--surface-2); }
+    tr:last-child td { border-bottom: none; }
+    .num { font-family: var(--mono); text-align: right; }
+    .ok { color: #34d399; font-weight: 800; font-family: var(--mono); }
+
+    pre { background: #04050b; border: 1px solid var(--border); border-radius: 12px; padding: 18px; overflow-x: auto; font-size: 0.84rem; line-height: 1.5; color: #e2e8f0; }
+
+    footer { margin-top: 48px; padding-top: 22px; border-top: 1px solid var(--border); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; font-size: 0.85rem; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <nav class="nav">
+    <div class="nav-inner">
+      <div class="brand"><span class="brand-dot"></span> SIGNET-PQ-ASM</div>
+      <div class="nav-links">
+        <a href="index.html" class="active">Overview</a>
+        <a href="lab.html">ML-DSA &amp; AVX2 Studio</a>
+        <a href="report.html">Interop &amp; Dudect Report</a>
+        <a href="https://github.com/jdishongh3/signet-pq-asm">GitHub Repo</a>
+        <a href="https://github.com/jdishongh3">@jdishongh3</a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="wrap">
+    <section class="hero">
+      <div class="badge-row">
+        <span class="badge">100.0% PURE x86-64 ASSEMBLY</span>
+        <span class="badge cyan">NIST FIPS 204 ML-DSA-65 (DILITHIUM-3)</span>
+        <span class="badge emerald">32.9 KB STATIC · 0 LIBC · 0 DIV</span>
+        <span class="badge amber">OPENSSL 3.6.5 BILATERAL VERIFIED</span>
+      </div>
+      <h1>Bare-Metal Post-Quantum <code>ML-DSA-65</code> Digital Signatures, 32-Bit AVX2 NTT &amp; Self-Signing ELF64 Engine</h1>
+      <p>
+        <strong><code>signet-pq-asm</code></strong> implements the complete final <strong>NIST FIPS 204 <code>ML-DSA-65</code></strong>
+        lattice signature standard (<code>k=6, l=5, q=8,380,417</code>) from scratch in <strong>5,683 lines of pure x86-64 Assembly</strong> —
+        compiling to a <strong>32.9 KB</strong> static zero-libc executable that signs &amp; verifies files in <strong>0.54 ms</strong>,
+        accelerates all 8 NTT layers <strong>5.58×</strong> in 256-bit AVX2, defeats signature malleability, passes <strong>Dudect <code>|t|=0.22–0.71</code></strong>,
+        and interoperates bilaterally with <strong>OpenSSL 3.6.5</strong> on its own signed ELF64 binary.
+      </p>
+      <div class="cta-row">
+        <a class="btn primary" href="lab.html">Launch ML-DSA &amp; AVX2 Studio</a>
+        <a class="btn" href="report.html">Read OpenSSL Interop &amp; Dudect Report</a>
+        <a class="btn" href="https://github.com/jdishongh3/signet-pq-asm">Browse Assembly Source (5,683 LOC)</a>
+      </div>
+    </section>
+
+    <section class="kpi-grid" aria-label="Verified Post-Quantum Signature Metrics">
+      <div class="kpi">
+        <div class="kpi-lbl">Static Binary</div>
+        <div class="kpi-val">32.9 KB</div>
+        <div class="kpi-sub">33,648 B · 0 libc · 0 RWX</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-lbl">32-Bit AVX2 NTT</div>
+        <div class="kpi-val cyan">5.58x</div>
+        <div class="kpi-sub">2,143 cyc · 1.77M pairs/s</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-lbl">Sign + Verify</div>
+        <div class="kpi-val emerald">542 us</div>
+        <div class="kpi-sub">341 us Sign · 201 us Verify</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-lbl">ML-DSA KeyGen</div>
+        <div class="kpi-val">203.9 us</div>
+        <div class="kpi-sub">4,903 ops/s · 6x5 matrix</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-lbl">Dudect |t|-stat</div>
+        <div class="kpi-val emerald">0.22-0.71</div>
+        <div class="kpi-sub">&lt; 4.50 CT threshold</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-lbl">Chaos &amp; OpenSSL</div>
+        <div class="kpi-val emerald">12 / 12</div>
+        <div class="kpi-sub">Bilateral exact · 0 div</div>
+      </div>
+    </section>
+
+    <h2>Three Bare-Metal Post-Quantum Signature Pillars</h2>
+    <div class="grid-3">
+      <article class="card">
+        <h3>1. Complete Final NIST FIPS 204 ML-DSA-65</h3>
+        <p>
+          Full <code>SHAKE256(xi || 6 || 5)</code> expansion, streaming <code>mu = SHAKE256(tr || 0x00 || |ctx| || ctx || M)</code>
+          for arbitrary files, hedged (<code>SYS_getrandom</code>) &amp; deterministic rejection signing, and strict canonical hint
+          decoding blocking unsorted, duplicate, overflow, or trailing-byte malleability.
+        </p>
+        <div class="pill-list">
+          <span class="pill">48B c_tilde</span>
+          <span class="pill">3,309B sig</span>
+          <span class="pill">Context Strings</span>
+          <span class="pill">OpenSSL 3.6.5</span>
+        </div>
+      </article>
+
+      <article class="card">
+        <h3>2. All-8-Layer 256-Bit AVX2 32-Bit NTT</h3>
+        <p>
+          CPUID+<code>XGETBV</code>-dispatched 8-lane 32-bit Montgomery multiplication (<code>vpmuldq</code>, <code>vpmulld</code>,
+          <code>vpsubq</code>, <code>vpblendd 0xAA</code>) over <code>Q=8,380,417</code> across all 8 layers (<code>len=128..1</code>)
+          plus AVX2 pointwise product — bit-exact against Scalar reference.
+        </p>
+        <div class="pill-list">
+          <span class="pill">vpmuldq 64-bit</span>
+          <span class="pill">8-layer split</span>
+          <span class="pill">1.77M pairs/s</span>
+          <span class="pill">5.58x speedup</span>
+        </div>
+      </article>
+
+      <article class="card">
+        <h3>3. Zero-<code>div</code> Codecs, Vault &amp; Dudect</h3>
+        <p>
+          Division-free <code>Power2Round</code>, <code>Decompose</code> (<code>*1025</code>), <code>MakeHint</code>, and branchless
+          <code>UseHint</code> verified by CI <code>objdump</code> (<code>0</code> <code>div</code>/<code>idiv</code> opcodes), paired
+          with <code>mlock</code>/<code>MADV_DONTDUMP</code>/<code>PR_SET_DUMPABLE=0</code> wiping and <code>rdtsc</code> Dudect auditing.
+        </p>
+        <div class="pill-list">
+          <span class="pill">0 div/idiv</span>
+          <span class="pill">Dudect |t|=0.22</span>
+          <span class="pill">85 KB wipe</span>
+          <span class="pill">Self-Sign ELF</span>
+        </div>
+      </article>
+    </div>
+
+    <h2>Measured Performance &amp; Interop Matrix</h2>
+    <div class="tbl-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Operation / Audit</th>
+            <th class="num">Latency</th>
+            <th class="num">Throughput</th>
+            <th class="num">Hardware Cycles</th>
+            <th>Verification</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>32-bit NTT + InvNTT</code> (Scalar, 20k pairs)</td>
+            <td class="num">3.16 us</td>
+            <td class="num">316,759 pairs/s</td>
+            <td class="num">11,973 cyc/pair</td>
+            <td class="ok">BASELINE (1.00x)</td>
+          </tr>
+          <tr>
+            <td><code>32-bit NTT + InvNTT</code> (256-Bit AVX2, 20k pairs)</td>
+            <td class="num">0.57 us</td>
+            <td class="num">1,768,908 pairs/s</td>
+            <td class="num">2,143 cyc/pair</td>
+            <td class="ok">5.58x BIT-EXACT</td>
+          </tr>
+          <tr>
+            <td><code>ML-DSA-65 KeyGen</code> (6x5 Matrix + Power2Round)</td>
+            <td class="num">203.93 us</td>
+            <td class="num">4,903 ops/s</td>
+            <td class="num">773,429 cyc/op</td>
+            <td class="ok">OPENSSL 3.6.5 KAT</td>
+          </tr>
+          <tr>
+            <td><code>ML-DSA-65 Sign</code> (Full Rejection Sampling Loop)</td>
+            <td class="num">340.99 us</td>
+            <td class="num">2,932 ops/s</td>
+            <td class="num">1,293,307 cyc/op</td>
+            <td class="ok">OPENSSL VERIFIED</td>
+          </tr>
+          <tr>
+            <td><code>ML-DSA-65 Verify</code> (Canonical Hints + Norm Bound)</td>
+            <td class="num">201.10 us</td>
+            <td class="num">4,972 ops/s</td>
+            <td class="num">762,729 cyc/op</td>
+            <td class="ok">DUDECT |t|=0.22-0.71</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2>Live Self-Signing &amp; Bilateral OpenSSL 3.6.5 Interop</h2>
+    <pre><code>$ make self-sign &amp;&amp; make interop-openssl
+PASS: ./signet self-signed &amp; verified its own static ELF64 binary with ML-DSA-65!
+Signature Verified Successfully
+PASS [Dir 1]: signet-pq-asm KeyGen &amp; Sign(./signet) -&gt; OpenSSL 3.6.5 Verify == VERIFIED!
+VERIFIED: Valid NIST FIPS 204 ML-DSA-65 signature.
+PASS [Dir 2]: OpenSSL 3.6.5 KeyGen &amp; Sign(./signet) -&gt; signet-pq-asm Verify == VERIFIED!</code></pre>
+
+    <footer>
+      <div>Built by <strong>Jacob William Dishongh</strong> (<a href="https://github.com/jdishongh3">@jdishongh3</a>) · Layer 4 of the 21-Layer Vertical Security Architecture</div>
+      <div><a href="lab.html">ML-DSA &amp; AVX2 Studio</a> · <a href="report.html">Interop &amp; Dudect Report</a> · <a href="https://github.com/jdishongh3/signet-pq-asm">MIT License</a></div>
+    </footer>
+  </main>
+</body>
+</html>

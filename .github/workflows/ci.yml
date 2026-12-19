@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  verify-signet-pq-asm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Assemble 100% Pure x86-64 Assembly Static ELF64
+        run: |
+          as --version | head -n 1
+          make signet
+          stat -c '%s bytes' signet
+          readelf -SW signet
+
+      - name: Audit Static ELF64 Posture & Zero Variable-Time div/idiv Opcodes
+        run: |
+          make verify-elf
+          make audit-ct
+
+      - name: Run CPUID, Official NIST FIPS 204 KAT, 12/12 Adversarial Suite, Self-Sign & AVX2 Benchmark
+        run: |
+          ./signet cpuid
+          ./signet kat
+          ./signet chaos
+          make self-sign
+          ./signet bench
