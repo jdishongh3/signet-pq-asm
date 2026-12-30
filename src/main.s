@@ -43,7 +43,8 @@ msg_usage:
     .ascii "  ./signet cpuid                                  Inspect CPUID + XGETBV AVX2 ISA dispatch\n"
     .asciz "  ./signet help                                   Show this help\n"
 
-msg_err_args: .asciz "ERROR: Missing required arguments. Run './signet help'.\n"
+msg_err_args: .asciz "ERROR: Invalid or missing arguments. Run './signet help'.\n"
+msg_err_cmd:  .asciz "ERROR: Unknown command. Run './signet help'.\n"
 msg_err_io:   .asciz "ERROR: File I/O or signing operation failed.\n"
 msg_ok_kg:    .asciz "OK: ML-DSA-65 keypair generated (1952B pk, 4032B sk, mode 0600).\n"
 msg_ok_sg:    .asciz "OK: ML-DSA-65 hedged signature written (3309B, NIST FIPS 204).\n"
@@ -51,9 +52,10 @@ msg_ok_vf:    .asciz "VERIFIED: Valid NIST FIPS 204 ML-DSA-65 signature.\n"
 msg_bad_vf:   .asciz "INVALID: ML-DSA-65 signature verification failed.\n"
 
 .section .bss
+.balign 4096
+cli_sk:  .skip 4096
 .balign 64
 cli_pk:  .skip 1952
-cli_sk:  .skip 4032
 cli_sig: .skip 3309
 
 .section .text
@@ -142,6 +144,12 @@ _start:
     test eax, eax
     jnz .Lshow_help
 
+    # Fail closed on unknown commands!
+    lea rdi, [rip + msg_err_cmd]
+    call print_cstr
+    mov edi, 2
+    call sys_exit_group
+
 .Lshow_help:
     lea rdi, [rip + msg_usage]
     call print_cstr
@@ -150,7 +158,27 @@ _start:
 
 .Ldo_keygen:
     cmp r12, 4
-    jb .Lerr_args
+    jne .Lerr_args
+    # Prevent overwriting pk_out with sk_out on identical path typo
+    mov rdi, qword ptr [r13 + 16]
+    mov rsi, qword ptr [r13 + 24]
+    call cstr_eq
+    test eax, eax
+    jnz .Lerr_args
+    # Enforce RAM secret vault (PR_SET_DUMPABLE=0, MADV_DONTDUMP, best-effort mlock)
+    mov edi, 4
+    xor esi, esi
+    xor edx, edx
+    xor ecx, ecx
+    call sys_prctl
+    lea rdi, [rip + cli_sk]
+    mov esi, 4096
+    mov edx, 16                     # MADV_DONTDUMP
+    call sys_madvise
+    lea rdi, [rip + cli_sk]
+    mov esi, 4096
+    call sys_mlock
+
     lea rdi, [rip + cli_pk]
     lea rsi, [rip + cli_sk]
     call mldsa65_keygen
@@ -169,8 +197,11 @@ _start:
     test eax, eax
     jnz .Lerr_io
     lea rdi, [rip + cli_sk]
-    mov esi, 4032
+    mov esi, 4096
     call ct_zeroize
+    lea rdi, [rip + cli_sk]
+    mov esi, 4096
+    call sys_munlock
     lea rdi, [rip + msg_ok_kg]
     call print_cstr
     xor edi, edi
@@ -179,6 +210,22 @@ _start:
 .Ldo_sign:
     cmp r12, 5
     jb .Lerr_args
+    cmp r12, 6
+    ja .Lerr_args
+    # Enforce RAM secret vault (PR_SET_DUMPABLE=0, MADV_DONTDUMP, best-effort mlock)
+    mov edi, 4
+    xor esi, esi
+    xor edx, edx
+    xor ecx, ecx
+    call sys_prctl
+    lea rdi, [rip + cli_sk]
+    mov esi, 4096
+    mov edx, 16                     # MADV_DONTDUMP
+    call sys_madvise
+    lea rdi, [rip + cli_sk]
+    mov esi, 4096
+    call sys_mlock
+
     mov rdi, qword ptr [r13 + 16]   # sk_in
     lea rsi, [rip + cli_sk]
     mov edx, 4032
@@ -227,8 +274,11 @@ _start:
     test eax, eax
     jnz .Lerr_io
     lea rdi, [rip + cli_sk]
-    mov esi, 4032
+    mov esi, 4096
     call ct_zeroize
+    lea rdi, [rip + cli_sk]
+    mov esi, 4096
+    call sys_munlock
     lea rdi, [rip + msg_ok_sg]
     call print_cstr
     xor edi, edi
@@ -237,6 +287,8 @@ _start:
 .Ldo_verify:
     cmp r12, 5
     jb .Lerr_args
+    cmp r12, 6
+    ja .Lerr_args
     mov rdi, qword ptr [r13 + 16]   # pk_in
     lea rsi, [rip + cli_pk]
     mov edx, 1952
@@ -330,8 +382,11 @@ _start:
 
 .Lerr_io:
     lea rdi, [rip + cli_sk]
-    mov esi, 4032
+    mov esi, 4096
     call ct_zeroize
+    lea rdi, [rip + cli_sk]
+    mov esi, 4096
+    call sys_munlock
     lea rdi, [rip + msg_err_io]
     call print_cstr
     mov edi, 1

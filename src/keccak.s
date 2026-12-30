@@ -21,16 +21,10 @@ keccak_rc:
     .quad 0x8000000000008002, 0x8000000000000080, 0x000000000000800a, 0x800000008000000a
     .quad 0x8000000080008081, 0x8000000000008080, 0x0000000080000001, 0x8000000080008008
 
-keccak_pi_dest:
-    .byte 10, 7, 11, 17, 18, 3, 5, 16, 8, 21, 24, 4
-    .byte 15, 23, 19, 13, 12, 2, 20, 14, 22, 9, 6, 1
-
-keccak_rho_rot:
-    .byte 1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 2, 14
-    .byte 27, 41, 56, 8, 25, 43, 62, 18, 39, 61, 20, 44
-
 .section .text
 
+# Fused ping-pong Keccak-f[1600]: Theta (in-reg) + immediate-rotate Rho+Pi + Chi + Iota
+# Zero table lookups, zero variable shifts, 75 mem ops/round (vs 236), full stack+reg scrub!
 .global keccak_f1600
 keccak_f1600:
     push rbx
@@ -39,136 +33,300 @@ keccak_f1600:
     push r13
     push r14
     push r15
-    sub rsp, 48
+    sub rsp, 216                    # [rsp+0..199]=B[25] ping-pong scratch; 48+8+216=272 (%16==0)
 
-    mov r12, rdi
+    mov r12, rdi                    # src = A[25]
+    mov r15, rsp                    # dst = B[25]
     lea r13, [rip + keccak_rc]
-    lea r14, [rip + keccak_pi_dest]
-    lea r15, [rip + keccak_rho_rot]
-    xor ebx, ebx
+    xor ebx, ebx                    # round = 0..23 (even count -> final state lands in A!)
 
 .Lk_round:
-    xor ecx, ecx
-.Lk_th1:
-    mov rax, qword ptr [r12 + rcx*8]
-    xor rax, qword ptr [r12 + rcx*8 + 40]
-    xor rax, qword ptr [r12 + rcx*8 + 80]
-    xor rax, qword ptr [r12 + rcx*8 + 120]
-    xor rax, qword ptr [r12 + rcx*8 + 160]
-    mov qword ptr [rsp + rcx*8], rax
-    inc ecx
-    cmp ecx, 5
-    jb .Lk_th1
+    # 1. Theta column parities C[0..4] in r8, r9, r10, r11, r14 (zero stack traffic!)
+    mov r8,  qword ptr [r12 + 0]
+    xor r8,  qword ptr [r12 + 40]
+    xor r8,  qword ptr [r12 + 80]
+    xor r8,  qword ptr [r12 + 120]
+    xor r8,  qword ptr [r12 + 160]
 
-    mov rax, qword ptr [rsp + 8]
-    rol rax, 1
-    xor rax, qword ptr [rsp + 32]
-    xor qword ptr [r12 + 0], rax
-    xor qword ptr [r12 + 40], rax
-    xor qword ptr [r12 + 80], rax
-    xor qword ptr [r12 + 120], rax
-    xor qword ptr [r12 + 160], rax
+    mov r9,  qword ptr [r12 + 8]
+    xor r9,  qword ptr [r12 + 48]
+    xor r9,  qword ptr [r12 + 88]
+    xor r9,  qword ptr [r12 + 128]
+    xor r9,  qword ptr [r12 + 168]
 
-    mov rax, qword ptr [rsp + 16]
-    rol rax, 1
-    xor rax, qword ptr [rsp + 0]
-    xor qword ptr [r12 + 8], rax
-    xor qword ptr [r12 + 48], rax
-    xor qword ptr [r12 + 88], rax
-    xor qword ptr [r12 + 128], rax
-    xor qword ptr [r12 + 168], rax
+    mov r10, qword ptr [r12 + 16]
+    xor r10, qword ptr [r12 + 56]
+    xor r10, qword ptr [r12 + 96]
+    xor r10, qword ptr [r12 + 136]
+    xor r10, qword ptr [r12 + 176]
 
-    mov rax, qword ptr [rsp + 24]
-    rol rax, 1
-    xor rax, qword ptr [rsp + 8]
-    xor qword ptr [r12 + 16], rax
-    xor qword ptr [r12 + 56], rax
-    xor qword ptr [r12 + 96], rax
-    xor qword ptr [r12 + 136], rax
-    xor qword ptr [r12 + 176], rax
+    mov r11, qword ptr [r12 + 24]
+    xor r11, qword ptr [r12 + 64]
+    xor r11, qword ptr [r12 + 104]
+    xor r11, qword ptr [r12 + 144]
+    xor r11, qword ptr [r12 + 184]
 
-    mov rax, qword ptr [rsp + 32]
-    rol rax, 1
-    xor rax, qword ptr [rsp + 16]
-    xor qword ptr [r12 + 24], rax
-    xor qword ptr [r12 + 64], rax
-    xor qword ptr [r12 + 104], rax
-    xor qword ptr [r12 + 144], rax
-    xor qword ptr [r12 + 184], rax
+    mov r14, qword ptr [r12 + 32]
+    xor r14, qword ptr [r12 + 72]
+    xor r14, qword ptr [r12 + 112]
+    xor r14, qword ptr [r12 + 152]
+    xor r14, qword ptr [r12 + 192]
 
-    mov rax, qword ptr [rsp + 0]
-    rol rax, 1
-    xor rax, qword ptr [rsp + 24]
-    xor qword ptr [r12 + 32], rax
-    xor qword ptr [r12 + 72], rax
-    xor qword ptr [r12 + 112], rax
-    xor qword ptr [r12 + 152], rax
-    xor qword ptr [r12 + 192], rax
-
-    mov rax, qword ptr [r12 + 8]
-    xor ebp, ebp
-.Lk_rhopi:
-    movzx r8d, byte ptr [r14 + rbp]
-    movzx ecx, byte ptr [r15 + rbp]
-    mov r9, qword ptr [r12 + r8*8]
-    rol rax, cl
-    mov qword ptr [r12 + r8*8], rax
-    mov rax, r9
-    inc ebp
-    cmp ebp, 24
-    jb .Lk_rhopi
-
-    xor ecx, ecx
-.Lk_chi:
-    lea r11, [r12 + rcx]
-    mov r8,  qword ptr [r11 + 0]
-    mov r9,  qword ptr [r11 + 8]
-    mov r10, qword ptr [r11 + 16]
-    mov rax, qword ptr [r11 + 24]
-    mov rdx, qword ptr [r11 + 32]
-
+    # Theta D[0..4] in rbp, rsi, rdi, rdx, rcx
     mov rbp, r9
-    not rbp
-    and rbp, r10
-    xor rbp, r8
-    mov qword ptr [r11 + 0], rbp
+    rol rbp, 1
+    xor rbp, r14                    # D[0]
 
-    mov rbp, r10
-    not rbp
-    and rbp, rax
-    xor rbp, r9
-    mov qword ptr [r11 + 8], rbp
+    mov rsi, r10
+    rol rsi, 1
+    xor rsi, r8                     # D[1]
 
-    mov rbp, rax
-    not rbp
-    and rbp, rdx
-    xor rbp, r10
-    mov qword ptr [r11 + 16], rbp
+    mov rdi, r11
+    rol rdi, 1
+    xor rdi, r9                     # D[2]
 
-    mov rbp, rdx
-    not rbp
-    and rbp, r8
-    xor rbp, rax
-    mov qword ptr [r11 + 24], rbp
+    mov rdx, r14
+    rol rdx, 1
+    xor rdx, r10                    # D[3]
 
-    mov rbp, r8
-    not rbp
-    and rbp, r9
-    xor rbp, rdx
-    mov qword ptr [r11 + 32], rbp
+    mov rcx, r8
+    rol rcx, 1
+    xor rcx, r11                    # D[4]
 
-    add ecx, 40
-    cmp ecx, 200
-    jb .Lk_chi
+    # 2. Fused Rho+Pi+Chi+Iota Row 0 -> dst[0..32]
+    mov r8,  qword ptr [r12 + 0]
+    xor r8,  rbp
+    mov r9,  qword ptr [r12 + 48]
+    xor r9,  rsi
+    rol r9,  44
+    mov r10, qword ptr [r12 + 96]
+    xor r10, rdi
+    rol r10, 43
+    mov r11, qword ptr [r12 + 144]
+    xor r11, rdx
+    rol r11, 21
+    mov rax, qword ptr [r12 + 192]
+    xor rax, rcx
+    rol rax, 14
 
-    mov rax, qword ptr [r13 + rbx*8]
-    xor qword ptr [r12 + 0], rax
+    mov r14, r9
+    not r14
+    and r14, r10
+    xor r14, r8
+    xor r14, qword ptr [r13 + rbx*8]    # Iota fused into dst[0]!
+    mov qword ptr [r15 + 0], r14
+    mov r14, r10
+    not r14
+    and r14, r11
+    xor r14, r9
+    mov qword ptr [r15 + 8], r14
+    mov r14, r11
+    not r14
+    and r14, rax
+    xor r14, r10
+    mov qword ptr [r15 + 16], r14
+    mov r14, rax
+    not r14
+    and r14, r8
+    xor r14, r11
+    mov qword ptr [r15 + 24], r14
+    mov r14, r8
+    not r14
+    and r14, r9
+    xor r14, rax
+    mov qword ptr [r15 + 32], r14
 
+    # 3. Fused Rho+Pi+Chi Row 1 -> dst[40..72]
+    mov r8,  qword ptr [r12 + 24]
+    xor r8,  rdx
+    rol r8,  28
+    mov r9,  qword ptr [r12 + 72]
+    xor r9,  rcx
+    rol r9,  20
+    mov r10, qword ptr [r12 + 80]
+    xor r10, rbp
+    rol r10, 3
+    mov r11, qword ptr [r12 + 128]
+    xor r11, rsi
+    rol r11, 45
+    mov rax, qword ptr [r12 + 176]
+    xor rax, rdi
+    rol rax, 61
+
+    mov r14, r9
+    not r14
+    and r14, r10
+    xor r14, r8
+    mov qword ptr [r15 + 40], r14
+    mov r14, r10
+    not r14
+    and r14, r11
+    xor r14, r9
+    mov qword ptr [r15 + 48], r14
+    mov r14, r11
+    not r14
+    and r14, rax
+    xor r14, r10
+    mov qword ptr [r15 + 56], r14
+    mov r14, rax
+    not r14
+    and r14, r8
+    xor r14, r11
+    mov qword ptr [r15 + 64], r14
+    mov r14, r8
+    not r14
+    and r14, r9
+    xor r14, rax
+    mov qword ptr [r15 + 72], r14
+
+    # 4. Fused Rho+Pi+Chi Row 2 -> dst[80..112]
+    mov r8,  qword ptr [r12 + 8]
+    xor r8,  rsi
+    rol r8,  1
+    mov r9,  qword ptr [r12 + 56]
+    xor r9,  rdi
+    rol r9,  6
+    mov r10, qword ptr [r12 + 104]
+    xor r10, rdx
+    rol r10, 25
+    mov r11, qword ptr [r12 + 152]
+    xor r11, rcx
+    rol r11, 8
+    mov rax, qword ptr [r12 + 160]
+    xor rax, rbp
+    rol rax, 18
+
+    mov r14, r9
+    not r14
+    and r14, r10
+    xor r14, r8
+    mov qword ptr [r15 + 80], r14
+    mov r14, r10
+    not r14
+    and r14, r11
+    xor r14, r9
+    mov qword ptr [r15 + 88], r14
+    mov r14, r11
+    not r14
+    and r14, rax
+    xor r14, r10
+    mov qword ptr [r15 + 96], r14
+    mov r14, rax
+    not r14
+    and r14, r8
+    xor r14, r11
+    mov qword ptr [r15 + 104], r14
+    mov r14, r8
+    not r14
+    and r14, r9
+    xor r14, rax
+    mov qword ptr [r15 + 112], r14
+
+    # 5. Fused Rho+Pi+Chi Row 3 -> dst[120..152]
+    mov r8,  qword ptr [r12 + 32]
+    xor r8,  rcx
+    rol r8,  27
+    mov r9,  qword ptr [r12 + 40]
+    xor r9,  rbp
+    rol r9,  36
+    mov r10, qword ptr [r12 + 88]
+    xor r10, rsi
+    rol r10, 10
+    mov r11, qword ptr [r12 + 136]
+    xor r11, rdi
+    rol r11, 15
+    mov rax, qword ptr [r12 + 184]
+    xor rax, rdx
+    rol rax, 56
+
+    mov r14, r9
+    not r14
+    and r14, r10
+    xor r14, r8
+    mov qword ptr [r15 + 120], r14
+    mov r14, r10
+    not r14
+    and r14, r11
+    xor r14, r9
+    mov qword ptr [r15 + 128], r14
+    mov r14, r11
+    not r14
+    and r14, rax
+    xor r14, r10
+    mov qword ptr [r15 + 136], r14
+    mov r14, rax
+    not r14
+    and r14, r8
+    xor r14, r11
+    mov qword ptr [r15 + 144], r14
+    mov r14, r8
+    not r14
+    and r14, r9
+    xor r14, rax
+    mov qword ptr [r15 + 152], r14
+
+    # 6. Fused Rho+Pi+Chi Row 4 -> dst[160..192]
+    mov r8,  qword ptr [r12 + 16]
+    xor r8,  rdi
+    rol r8,  62
+    mov r9,  qword ptr [r12 + 64]
+    xor r9,  rdx
+    rol r9,  55
+    mov r10, qword ptr [r12 + 112]
+    xor r10, rcx
+    rol r10, 39
+    mov r11, qword ptr [r12 + 120]
+    xor r11, rbp
+    rol r11, 41
+    mov rax, qword ptr [r12 + 168]
+    xor rax, rsi
+    rol rax, 2
+
+    mov r14, r9
+    not r14
+    and r14, r10
+    xor r14, r8
+    mov qword ptr [r15 + 160], r14
+    mov r14, r10
+    not r14
+    and r14, r11
+    xor r14, r9
+    mov qword ptr [r15 + 168], r14
+    mov r14, r11
+    not r14
+    and r14, rax
+    xor r14, r10
+    mov qword ptr [r15 + 176], r14
+    mov r14, rax
+    not r14
+    and r14, r8
+    xor r14, r11
+    mov qword ptr [r15 + 184], r14
+    mov r14, r8
+    not r14
+    and r14, r9
+    xor r14, rax
+    mov qword ptr [r15 + 192], r14
+
+    xchg r12, r15                   # ping-pong src <-> dst (24 swaps -> final state in A!)
     inc ebx
     cmp ebx, 24
     jb .Lk_round
 
-    add rsp, 48
+    # Zeroize 200-byte ping-pong stack scratch B[25] & volatile registers
+    cld
+    xor eax, eax
+    mov rdi, rsp
+    mov ecx, 25
+    rep stosq
+    xor r8d, r8d
+    xor r9d, r9d
+    xor r10d, r10d
+    xor r11d, r11d
+    xor edx, edx
+    xor esi, esi
+
+    add rsp, 216
     pop r15
     pop r14
     pop r13
@@ -201,6 +359,27 @@ keccak_ctx_absorb:
     mov r15, rcx                # rate
     mov rbx, qword ptr [r12 + 200]  # pos
 
+.Lkca_fast_chk:
+    test rbx, rbx
+    jnz .Lkca_loop
+    test r15, 7
+    jnz .Lkca_loop
+.Lkca_fast_blk:
+    cmp r14, r15
+    jb .Lkca_loop
+    xor ecx, ecx
+.Lkca_qxor:
+    mov rax, qword ptr [r13 + rcx]
+    xor qword ptr [r12 + rcx], rax
+    add rcx, 8
+    cmp rcx, r15
+    jb .Lkca_qxor
+    add r13, r15
+    sub r14, r15
+    mov rdi, r12
+    call keccak_f1600
+    jmp .Lkca_fast_blk
+
 .Lkca_loop:
     test r14, r14
     jz .Lkca_done
@@ -214,7 +393,7 @@ keccak_ctx_absorb:
     mov rdi, r12
     call keccak_f1600
     xor ebx, ebx
-    jmp .Lkca_loop
+    jmp .Lkca_fast_chk
 
 .Lkca_done:
     mov qword ptr [r12 + 200], rbx
@@ -256,6 +435,34 @@ keccak_ctx_squeeze:
     mov r15, rcx                # rate
     mov rbx, qword ptr [r12 + 200]  # pos
 
+.Lkcs_fast_chk:
+    test r14, r14
+    jz .Lkcs_done
+    test r15, 7
+    jnz .Lkcs_loop
+.Lkcs_fast_blk:
+    cmp r14, r15
+    jb .Lkcs_loop
+    test rbx, rbx
+    jz .Lkcs_qcopy
+    cmp rbx, r15
+    jb .Lkcs_loop
+    mov rdi, r12
+    call keccak_f1600
+    xor ebx, ebx
+.Lkcs_qcopy:
+    xor ecx, ecx
+.Lkcs_qloop:
+    mov rax, qword ptr [r12 + rcx]
+    mov qword ptr [r13 + rcx], rax
+    add rcx, 8
+    cmp rcx, r15
+    jb .Lkcs_qloop
+    add r13, r15
+    sub r14, r15
+    mov rbx, r15
+    jmp .Lkcs_fast_blk
+
 .Lkcs_loop:
     test r14, r14
     jz .Lkcs_done
@@ -264,6 +471,7 @@ keccak_ctx_squeeze:
     mov rdi, r12
     call keccak_f1600
     xor ebx, ebx
+    jmp .Lkcs_fast_chk
 .Lkcs_byte:
     mov al, byte ptr [r12 + rbx]
     mov byte ptr [r13], al

@@ -308,6 +308,9 @@ signet_run_kat:
     call print_cstr
 
 .Lk_ret:
+    lea rdi, [rip + g_sk]
+    mov esi, 4032
+    call ct_zeroize
     xor eax, eax
     cmp r12d, 0xFF
     je .Lk_end
@@ -365,13 +368,15 @@ signet_run_dudect:
     dec ebx
     jnz .Ld_warm
 
-    # Collect 512 interleaved randomized pairs
+    # Collect 512 interleaved randomized pairs; track per-class minimums separately
+    # so a genuine >25% timing leak between classes is NEVER cropped away!
     xor r12d, r12d
     mov r13d, 0x51A7BEEF
     lea r14, [rip + g_t0_samples]
     lea r15, [rip + g_t1_samples]
     xor ebp, ebp
-    not rbp
+    not rbp                         # min_c0 = UINT64_MAX
+    mov qword ptr [rsp + 72], rbp   # min_c1 = UINT64_MAX
 
 .Ld_col:
     cmp r12d, 512
@@ -408,8 +413,9 @@ signet_run_dudect:
     call rdtsc_serialized
     sub rax, rbx
     mov qword ptr [r15 + r12*8], rax
-    cmp rax, rbp
-    cmovb rbp, rax
+    cmp rax, qword ptr [rsp + 72]
+    jae .Ld_nxt
+    mov qword ptr [rsp + 72], rax
     jmp .Ld_nxt
 
 .Ld_o1:
@@ -425,8 +431,10 @@ signet_run_dudect:
     call rdtsc_serialized
     sub rax, rbx
     mov qword ptr [r15 + r12*8], rax
-    cmp rax, rbp
-    cmovb rbp, rax
+    cmp rax, qword ptr [rsp + 72]
+    jae .Ld_o1_c0
+    mov qword ptr [rsp + 72], rax
+.Ld_o1_c0:
 
     call rdtsc_serialized
     mov rbx, rax
@@ -448,9 +456,14 @@ signet_run_dudect:
     jmp .Ld_col
 
 .Ld_crop:
-    mov rax, rbp
-    shr rax, 2
-    add rax, rbp
+    # Cutoff = 1.25 * max(min_c0, min_c1): crops OS-interrupt outliers while preserving
+    # genuine inter-class timing separation > 25%!
+    mov rax, qword ptr [rsp + 72]
+    cmp rbp, rax
+    cmova rax, rbp
+    mov rdx, rax
+    shr rdx, 2
+    add rax, rdx
     mov qword ptr [rsp + 48], rax
 
     # Welford Class 0
@@ -515,11 +528,12 @@ signet_run_dudect:
     movsd qword ptr [rsp + 32], xmm1
     mov qword ptr [rsp + 40], rbx
 
+    # Fail closed if either class has < 32 surviving samples (never report 0.00 PASS!)
     mov rax, qword ptr [rsp + 16]
-    cmp rax, 2
+    cmp rax, 32
     jb .Ld_zt
     mov rdx, qword ptr [rsp + 40]
-    cmp rdx, 2
+    cmp rdx, 32
     jb .Ld_zt
 
     lea rcx, [rax - 1]
@@ -548,10 +562,17 @@ signet_run_dudect:
     divsd xmm0, xmm4
     mulsd xmm0, qword ptr [rip + dbl_hundred]
     cvttsd2si rax, xmm0
+    test rax, rax
+    js .Ld_clamp
+    cmp rax, 999999
+    jbe .Ld_store_t
+.Ld_clamp:
+    mov eax, 999999
+.Ld_store_t:
     mov qword ptr [rsp + 56], rax
     jmp .Ld_pr
 .Ld_zt:
-    mov qword ptr [rsp + 56], 0
+    mov qword ptr [rsp + 56], 9999  # FAIL CLOSED (99.99 >= 4.50) on insufficient samples!
 
 .Ld_pr:
     cmp qword ptr [rsp + 64], 0
@@ -591,6 +612,9 @@ signet_run_dudect:
     lea rdi, [rip + s_dud_warn]
     call print_cstr
 .Ld_ret:
+    lea rdi, [rip + g_sk]
+    mov esi, 4032
+    call ct_zeroize
     mov rax, qword ptr [rsp + 56]
     add rsp, 104
     pop r15
@@ -824,6 +848,10 @@ signet_run_bench:
     lea rdi, [rip + s_b_vf]
     call .Lb_print200
 
+    lea rdi, [rip + g_sk]
+    mov esi, 4032
+    call ct_zeroize
+
     xor eax, eax
     add rsp, 72
     pop r15
@@ -835,12 +863,13 @@ signet_run_bench:
     ret
 
 .Lb_print200:
+    sub rsp, 8                      # preserve 16-byte SysV stack alignment across calls
     call print_cstr
-    mov rax, qword ptr [rsp + 24]
-    sub rax, qword ptr [rsp + 8]
-    imul rax, rax, 1000000000
-    add rax, qword ptr [rsp + 32]
+    mov rax, qword ptr [rsp + 32]
     sub rax, qword ptr [rsp + 16]
+    imul rax, rax, 1000000000
+    add rax, qword ptr [rsp + 40]
+    sub rax, qword ptr [rsp + 24]
     cmp rax, 1
     jae .Lb2_ok
     mov eax, 1
@@ -870,6 +899,7 @@ signet_run_bench:
     call print_u64
     lea rdi, [rip + s_b_cycop]
     call print_cstr
+    add rsp, 8
     ret
 
 # ==============================================================================
@@ -942,6 +972,7 @@ signet_run_chaos:
     imul eax, ecx, 19873
     add eax, 41
     and eax, 0x3FFFFF
+    sub eax, 2097152                # test BOTH negative and positive signed coeffs [-2^21, 2^21-1]
     mov dword ptr [r12 + rcx*4], eax
     mov dword ptr [r13 + rcx*4], eax
     mov dword ptr [r14 + rcx*4], eax
@@ -981,6 +1012,34 @@ signet_run_chaos:
     call ct_mem_eq_mask
     and ebx, eax
 
+    # 5-Way Dot-Product + Reduce32 parity: scalar vs fused AVX2 (uses g_t0_samples[0..5119])
+    lea rdi, [rip + g_t0_samples]
+    xor ecx, ecx
+.L02_acc_fill:
+    cmp ecx, 1280
+    jae .L02_acc_go
+    imul eax, ecx, 29311
+    sub eax, 16000000
+    and eax, 0x1FFFFFF
+    sub eax, 16777216
+    mov dword ptr [rdi + rcx*4], eax
+    inc ecx
+    jmp .L02_acc_fill
+.L02_acc_go:
+    mov rdi, rbp
+    lea rsi, [rip + g_t0_samples]
+    lea rdx, [rip + g_t0_samples]
+    call polyvecl_pointwise_acc_scalar
+    mov rdi, r13
+    lea rsi, [rip + g_t0_samples]
+    lea rdx, [rip + g_t0_samples]
+    call polyvecl_pointwise_acc
+    mov rdi, rbp
+    mov rsi, r13
+    mov edx, 1024
+    call ct_mem_eq_mask
+    and ebx, eax
+
     # InvNTT parity on r12 (scalar) vs r13? Wait: test roundtrip invntt(ntt(orig))!
     # Re-run ntt on r12 & r13 from r14, then invntt scalar vs avx2
     mov rdi, r12
@@ -994,9 +1053,13 @@ signet_run_chaos:
     mov rdi, r12
     call ntt32_scalar
     mov rdi, r12
+    call poly_reduce32
+    mov rdi, r12
     call invntt32_scalar
     mov rdi, r13
     call poly_ntt
+    mov rdi, r13
+    call poly_reduce32
     mov rdi, r13
     call poly_invntt
     mov rdi, r12
@@ -1005,23 +1068,24 @@ signet_run_chaos:
     call ct_mem_eq_mask
     and ebx, eax
 
-    # Verify roundtrip: freeze(fqmul32(r12[i], 1)) == r14[i]
-    xor ecx, ecx
+    # Verify roundtrip: freeze(fqmul32(r12[i], 1)) == freeze(r14[i])
+    xor r13d, r13d                  # use callee-saved r13d (16B aligned across calls!)
 .L02_rt:
-    cmp ecx, 256
+    cmp r13d, 256
     jae .L02_fin
-    push rcx
-    mov edi, dword ptr [r12 + rcx*4]
+    mov edi, dword ptr [r12 + r13*4]
     mov esi, 1
     call fqmul32_scalar
     mov edi, eax
     call freeze_scalar
-    pop rcx
-    cmp eax, dword ptr [r14 + rcx*4]
+    mov ebp, eax
+    mov edi, dword ptr [r14 + r13*4]
+    call freeze_scalar
+    cmp ebp, eax
     je .L02_rtn
     xor ebx, ebx
 .L02_rtn:
-    inc ecx
+    inc r13d
     jmp .L02_rt
 .L02_fin:
     xor edi, edi
@@ -1062,14 +1126,14 @@ signet_run_chaos:
     jne .L04_sgn
     mov edx, 49
 .L04_sgn:
-    push rdx
+    mov qword ptr [rsp + 72], rdx   # save mlen in aligned stack slot (no misaligned push!)
     lea rdi, [rip + g_sig_bad]
     lea rsi, [rip + g_msg_buf]
     lea rcx, [rip + kat_ctx1]
     mov r8d, KAT_CTX1_LEN
     lea r9, [rip + g_sk2]
     call mldsa65_sign_hedged
-    pop rdx
+    mov rdx, qword ptr [rsp + 72]
     test eax, eax
     jnz .L04_bad
     lea rdi, [rip + g_sig_bad]
@@ -1156,9 +1220,39 @@ signet_run_chaos:
     call mldsa65_verify
     mov r12d, eax                                   # expect -1
 
-    # Now set z[0][0] packed 20-bit value = 0 -> a = 524288 - 0 = 524288 >= 524092 (norm overflow!)
+    # Now set z[0][0] packed 20-bit value = 0 -> a = +524288 >= 524092 (positive norm overflow!)
     mov byte ptr [rip + g_sig_bad + 48], 0
     mov byte ptr [rip + g_sig_bad + 49], 0
+    and byte ptr [rip + g_sig_bad + 50], 0xF0
+    lea rdi, [rip + g_sig_bad]
+    lea rsi, [rip + kat_msg]
+    mov edx, KAT_MSG_LEN
+    xor ecx, ecx
+    xor r8d, r8d
+    lea r9, [rip + g_pk]
+    call mldsa65_verify
+    cmp eax, -1
+    je .L07_neg
+    xor r12d, r12d
+.L07_neg:
+    # Also test negative norm overflow: packed 0xFFFFF -> a = -524287 (|-524287| >= 524092!)
+    mov byte ptr [rip + g_sig_bad + 48], 0xFF
+    mov byte ptr [rip + g_sig_bad + 49], 0xFF
+    or byte ptr [rip + g_sig_bad + 50], 0x0F
+    lea rdi, [rip + g_sig_bad]
+    lea rsi, [rip + kat_msg]
+    mov edx, KAT_MSG_LEN
+    xor ecx, ecx
+    xor r8d, r8d
+    lea r9, [rip + g_pk]
+    call mldsa65_verify
+    cmp eax, -1
+    je .L07_bnd
+    xor r12d, r12d
+.L07_bnd:
+    # Also test exact norm boundary: packed 196 (0x000C4) -> a = +524092 == GAMMA1 - BETA (reject!)
+    mov byte ptr [rip + g_sig_bad + 48], 0xC4
+    mov byte ptr [rip + g_sig_bad + 49], 0x00
     and byte ptr [rip + g_sig_bad + 50], 0xF0
     lea rdi, [rip + g_sig_bad]
     lea rsi, [rip + kat_msg]
@@ -1196,7 +1290,7 @@ signet_run_chaos:
     je .L08_b
     xor r12d, r12d
 .L08_b:
-    # 8b. Unsorted / duplicate hint index in poly 0 (indices 10, 10 with limit=2)
+    # 8b. Duplicate hint index in poly 0 (indices 10, 10 with limit=2)
     lea rdi, [rip + g_sig_bad]
     lea rsi, [rip + g_sig]
     mov ecx, 3309
@@ -1215,8 +1309,51 @@ signet_run_chaos:
     je .L08_c
     xor r12d, r12d
 .L08_c:
-    # 8c. Excess hint weight wt(h) = 56 > OMEGA (55)
+    # 8c. Excess hint weight wt(h) = 56 > OMEGA (55) on fresh valid sig copy!
+    lea rdi, [rip + g_sig_bad]
+    lea rsi, [rip + g_sig]
+    mov ecx, 3309
+    rep movsb
     mov byte ptr [rip + g_sig_bad + 3248 + 60], 56
+    lea rdi, [rip + g_sig_bad]
+    lea rsi, [rip + kat_msg]
+    mov edx, KAT_MSG_LEN
+    xor ecx, ecx
+    xor r8d, r8d
+    lea r9, [rip + g_pk]
+    call mldsa65_verify
+    cmp eax, -1
+    je .L08_d
+    xor r12d, r12d
+.L08_d:
+    # 8d. Strictly descending (unsorted) hint indices in poly 0 (20, 10 with limit=2)
+    lea rdi, [rip + g_sig_bad]
+    lea rsi, [rip + g_sig]
+    mov ecx, 3309
+    rep movsb
+    mov byte ptr [rip + g_sig_bad + 3248 + 0], 20
+    mov byte ptr [rip + g_sig_bad + 3248 + 1], 10
+    mov byte ptr [rip + g_sig_bad + 3248 + 55], 2
+    lea rdi, [rip + g_sig_bad]
+    lea rsi, [rip + kat_msg]
+    mov edx, KAT_MSG_LEN
+    xor ecx, ecx
+    xor r8d, r8d
+    lea r9, [rip + g_pk]
+    call mldsa65_verify
+    cmp eax, -1
+    je .L08_e
+    xor r12d, r12d
+.L08_e:
+    # 8e. Non-monotonic offset table (limit[0]=2 > limit[1]=1)
+    lea rdi, [rip + g_sig_bad]
+    lea rsi, [rip + g_sig]
+    mov ecx, 3309
+    rep movsb
+    mov byte ptr [rip + g_sig_bad + 3248 + 0], 5
+    mov byte ptr [rip + g_sig_bad + 3248 + 1], 10
+    mov byte ptr [rip + g_sig_bad + 3248 + 55], 2
+    mov byte ptr [rip + g_sig_bad + 3248 + 56], 1
     lea rdi, [rip + g_sig_bad]
     lea rsi, [rip + kat_msg]
     mov edx, KAT_MSG_LEN
@@ -1232,7 +1369,8 @@ signet_run_chaos:
     lea rsi, [rip + s_sig08]
     call print_case
 
-    # --- SIG-09: FIPS 204 Domain-Separation Context Swap Attack Rejected ---
+    # --- SIG-09: FIPS 204 Domain-Separation Context Swap, ctx>255 & Corrupt SK Rejected ---
+    mov r12d, 1
     lea rdi, [rip + g_sig_bad]
     lea rsi, [rip + kat_msg]
     mov edx, KAT_MSG_LEN
@@ -1240,7 +1378,11 @@ signet_run_chaos:
     mov r8d, KAT_CTX1_LEN
     lea r9, [rip + g_sk]
     call mldsa65_sign_deterministic
-    # Attempt verify with DIFFERENT context "signet-v2"
+    test eax, eax
+    jz .L09_v1
+    xor r12d, r12d
+.L09_v1:
+    # 9a. Attempt verify with DIFFERENT context "signet-v2"
     lea rdi, [rip + g_sig_bad]
     lea rsi, [rip + kat_msg]
     mov edx, KAT_MSG_LEN
@@ -1248,9 +1390,63 @@ signet_run_chaos:
     mov r8d, KAT_CTX2_LEN
     lea r9, [rip + g_pk]
     call mldsa65_verify
-    xor edi, edi
     cmp eax, -1
-    sete dil
+    je .L09_ctx256
+    xor r12d, r12d
+.L09_ctx256:
+    # 9b. Reject ctxlen = 256 (> 255 FIPS 204 limit) on both Sign and Verify
+    lea rdi, [rip + g_sig_bad]
+    lea rsi, [rip + kat_msg]
+    mov edx, KAT_MSG_LEN
+    lea rcx, [rip + g_msg_buf]
+    mov r8d, 256
+    lea r9, [rip + g_sk]
+    call mldsa65_sign_deterministic
+    cmp eax, -1
+    je .L09_ctx256v
+    xor r12d, r12d
+.L09_ctx256v:
+    lea rdi, [rip + g_sig]
+    lea rsi, [rip + kat_msg]
+    mov edx, KAT_MSG_LEN
+    lea rcx, [rip + g_msg_buf]
+    mov r8d, 256
+    lea r9, [rip + g_pk]
+    call mldsa65_verify
+    cmp eax, -1
+    je .L09_badsk
+    xor r12d, r12d
+.L09_badsk:
+    # 9c. Reject corrupted secret key with out-of-range eta nibble (> 8)
+    lea rdi, [rip + g_sk2]
+    lea rsi, [rip + g_sk]
+    mov ecx, 4032
+    rep movsb
+    mov byte ptr [rip + g_sk2 + 128], 0x99
+    lea rdi, [rip + g_sig_bad]
+    lea rsi, [rip + kat_msg]
+    mov edx, KAT_MSG_LEN
+    xor ecx, ecx
+    xor r8d, r8d
+    lea r9, [rip + g_sk2]
+    call mldsa65_sign_deterministic
+    cmp eax, -1
+    je .L09_null
+    xor r12d, r12d
+.L09_null:
+    # 9d. Reject NULL pointer inputs cleanly (-1 without faulting)
+    xor edi, edi
+    lea rsi, [rip + kat_msg]
+    mov edx, KAT_MSG_LEN
+    xor ecx, ecx
+    xor r8d, r8d
+    lea r9, [rip + g_pk]
+    call mldsa65_verify
+    cmp eax, -1
+    je .L09_rep
+    xor r12d, r12d
+.L09_rep:
+    mov edi, r12d
     lea rsi, [rip + s_sig09]
     call print_case
 
@@ -1361,6 +1557,14 @@ signet_run_chaos:
     call print_fixed2
     lea rdi, [rip + s_rparen]
     call print_cstr
+
+    # Zeroize global secret keys in .bss before exit
+    lea rdi, [rip + g_sk]
+    mov esi, 4032
+    call ct_zeroize
+    lea rdi, [rip + g_sk2]
+    mov esi, 4032
+    call ct_zeroize
 
     xor eax, eax
     cmp r15, 12

@@ -834,9 +834,61 @@ poly_pointwise_mont:
     jnz poly_pointwise_mont_avx2
     jmp poly_pointwise_mont_scalar
 
-# Vectorized/Scalar poly_reduce32, poly_caddq, poly_add, poly_sub, poly_shiftl13
+# Fused 256-Bit AVX2 5-Way Dot Product + Reduce32 (zero stack, single pass, bit-exact!)
+# void polyvecl_pointwise_acc_avx2(int32_t out[256] /*rdi*/,
+#                                  const int32_t a[5*256] /*rsi*/,
+#                                  const int32_t b[5*256] /*rdx*/)
+.global polyvecl_pointwise_acc_avx2
+polyvecl_pointwise_acc_avx2:
+    vmovdqa ymm0, ymmword ptr [rip + vec_q]
+    vmovdqa ymm1, ymmword ptr [rip + vec_qinv]
+    vmovdqa ymm2, ymmword ptr [rip + vec_r32b]
+    xor ecx, ecx
+.Lpva_avx:
+    vmovdqu ymm6, ymmword ptr [rsi + rcx]
+    vmovdqu ymm7, ymmword ptr [rdx + rcx]
+    AVX2_MONT_MUL32 ymm3, ymm6, ymm7
+
+    vmovdqu ymm6, ymmword ptr [rsi + rcx + 1024]
+    vmovdqu ymm7, ymmword ptr [rdx + rcx + 1024]
+    AVX2_MONT_MUL32 ymm8, ymm6, ymm7
+    vpaddd  ymm3, ymm3, ymm8
+
+    vmovdqu ymm6, ymmword ptr [rsi + rcx + 2048]
+    vmovdqu ymm7, ymmword ptr [rdx + rcx + 2048]
+    AVX2_MONT_MUL32 ymm8, ymm6, ymm7
+    vpaddd  ymm3, ymm3, ymm8
+
+    vmovdqu ymm6, ymmword ptr [rsi + rcx + 3072]
+    vmovdqu ymm7, ymmword ptr [rdx + rcx + 3072]
+    AVX2_MONT_MUL32 ymm8, ymm6, ymm7
+    vpaddd  ymm3, ymm3, ymm8
+
+    vmovdqu ymm6, ymmword ptr [rsi + rcx + 4096]
+    vmovdqu ymm7, ymmword ptr [rdx + rcx + 4096]
+    AVX2_MONT_MUL32 ymm8, ymm6, ymm7
+    vpaddd  ymm3, ymm3, ymm8
+
+    vpaddd  ymm4, ymm3, ymm2
+    vpsrad  ymm4, ymm4, 23
+    vpmulld ymm4, ymm4, ymm0
+    vpsubd  ymm3, ymm3, ymm4
+    vmovdqu ymmword ptr [rdi + rcx], ymm3
+
+    add ecx, 32
+    cmp ecx, 1024
+    jb .Lpva_avx
+    vzeroupper
+    ret
+
+# Vectorized (AVX2) + Scalar fallback poly_reduce32, poly_caddq, poly_add, poly_sub, poly_shiftl13
 .global poly_reduce32
 poly_reduce32:
+    push rdi
+    call cpuid_detect_isa
+    pop rdi
+    test eax, 4
+    jnz .Lpr32_avx
     xor ecx, ecx
 .Lpr32:
     cmp ecx, 256
@@ -851,9 +903,30 @@ poly_reduce32:
     jmp .Lpr32
 .Lpr32_d:
     ret
+.Lpr32_avx:
+    vmovdqa ymm0, ymmword ptr [rip + vec_q]
+    vmovdqa ymm1, ymmword ptr [rip + vec_r32b]
+    xor ecx, ecx
+.Lpr32_al:
+    vmovdqu ymm2, ymmword ptr [rdi + rcx]
+    vpaddd  ymm3, ymm2, ymm1
+    vpsrad  ymm3, ymm3, 23
+    vpmulld ymm3, ymm3, ymm0
+    vpsubd  ymm2, ymm2, ymm3
+    vmovdqu ymmword ptr [rdi + rcx], ymm2
+    add ecx, 32
+    cmp ecx, 1024
+    jb .Lpr32_al
+    vzeroupper
+    ret
 
 .global poly_caddq
 poly_caddq:
+    push rdi
+    call cpuid_detect_isa
+    pop rdi
+    test eax, 4
+    jnz .Lpca_avx
     xor ecx, ecx
 .Lpca:
     cmp ecx, 256
@@ -868,9 +941,32 @@ poly_caddq:
     jmp .Lpca
 .Lpca_d:
     ret
+.Lpca_avx:
+    vmovdqa ymm0, ymmword ptr [rip + vec_q]
+    xor ecx, ecx
+.Lpca_al:
+    vmovdqu ymm1, ymmword ptr [rdi + rcx]
+    vpsrad  ymm2, ymm1, 31
+    vpand   ymm2, ymm2, ymm0
+    vpaddd  ymm1, ymm1, ymm2
+    vmovdqu ymmword ptr [rdi + rcx], ymm1
+    add ecx, 32
+    cmp ecx, 1024
+    jb .Lpca_al
+    vzeroupper
+    ret
 
 .global poly_add
 poly_add:
+    push rdi
+    push rsi
+    push rdx
+    call cpuid_detect_isa
+    pop rdx
+    pop rsi
+    pop rdi
+    test eax, 4
+    jnz .Lpa_avx
     xor ecx, ecx
 .Lpa:
     cmp ecx, 256
@@ -882,9 +978,29 @@ poly_add:
     jmp .Lpa
 .Lpa_d:
     ret
+.Lpa_avx:
+    xor ecx, ecx
+.Lpa_al:
+    vmovdqu ymm0, ymmword ptr [rsi + rcx]
+    vpaddd  ymm0, ymm0, ymmword ptr [rdx + rcx]
+    vmovdqu ymmword ptr [rdi + rcx], ymm0
+    add ecx, 32
+    cmp ecx, 1024
+    jb .Lpa_al
+    vzeroupper
+    ret
 
 .global poly_sub
 poly_sub:
+    push rdi
+    push rsi
+    push rdx
+    call cpuid_detect_isa
+    pop rdx
+    pop rsi
+    pop rdi
+    test eax, 4
+    jnz .Lps_avx
     xor ecx, ecx
 .Lps:
     cmp ecx, 256
@@ -896,9 +1012,25 @@ poly_sub:
     jmp .Lps
 .Lps_d:
     ret
+.Lps_avx:
+    xor ecx, ecx
+.Lps_al:
+    vmovdqu ymm0, ymmword ptr [rsi + rcx]
+    vpsubd  ymm0, ymm0, ymmword ptr [rdx + rcx]
+    vmovdqu ymmword ptr [rdi + rcx], ymm0
+    add ecx, 32
+    cmp ecx, 1024
+    jb .Lps_al
+    vzeroupper
+    ret
 
 .global poly_shiftl13
 poly_shiftl13:
+    push rdi
+    call cpuid_detect_isa
+    pop rdi
+    test eax, 4
+    jnz .Lpsh_avx
     xor ecx, ecx
 .Lpsh:
     cmp ecx, 256
@@ -907,6 +1039,17 @@ poly_shiftl13:
     inc ecx
     jmp .Lpsh
 .Lpsh_d:
+    ret
+.Lpsh_avx:
+    xor ecx, ecx
+.Lpsh_al:
+    vmovdqu ymm0, ymmword ptr [rdi + rcx]
+    vpslld  ymm0, ymm0, 13
+    vmovdqu ymmword ptr [rdi + rcx], ymm0
+    add ecx, 32
+    cmp ecx, 1024
+    jb .Lpsh_al
+    vzeroupper
     ret
 
 .section .note.GNU-stack,"",@progbits

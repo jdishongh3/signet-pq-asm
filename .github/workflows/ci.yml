@@ -32,5 +32,6 @@ jobs:
           ./signet cpuid
           ./signet kat
           ./signet chaos
+          make test-cli
           make self-sign
           ./signet bench

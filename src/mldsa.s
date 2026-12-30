@@ -35,8 +35,22 @@ mldsa65_compute_mu:
     push r15
     sub rsp, 232                # [rsp+0..207]=KeccakCtx, [rsp+208..209]=domain hdr
 
+    test rdi, rdi
+    jz .Lmu_err
+    test rsi, rsi
+    jz .Lmu_err
     cmp r9, 255
     ja .Lmu_err
+    test r9, r9
+    jz .Lmu_chk_msg
+    test r8, r8
+    jz .Lmu_err
+.Lmu_chk_msg:
+    test rcx, rcx
+    jz .Lmu_args_ok
+    test rdx, rdx
+    jz .Lmu_err
+.Lmu_args_ok:
 
     mov r12, rdi                # mu[64]
     mov r13, rsi                # tr[64]
@@ -125,6 +139,12 @@ mldsa65_compute_mu:
 # ==============================================================================
 .global mldsa65_keygen_derand
 mldsa65_keygen_derand:
+    test rdi, rdi
+    jz .Lkg_null
+    test rsi, rsi
+    jz .Lkg_null
+    test rdx, rdx
+    jz .Lkg_null
     push rbx
     push rbp
     push r12
@@ -265,19 +285,11 @@ mldsa65_keygen_derand:
     lea rdi, [rsp + 16384]
     call poly_caddq             # t_poly coeffs now canonical in [0, Q-1]
 
-    # Power2Round across all 256 coeffs -> t1 in t_poly, t0 in t0_poly
-    xor ecx, ecx
-.Lkg_p2r:
-    cmp ecx, 256
-    jae .Lkg_pack_t
-    push rcx
-    mov edi, dword ptr [rsp + 16384 + 8 + rcx*4]    # +8 because push rcx!
-    lea rsi, [rsp + 17408 + 8 + rcx*4]
-    call power2round_scalar
-    pop rcx
-    mov dword ptr [rsp + 16384 + rcx*4], eax
-    inc ecx
-    jmp .Lkg_p2r
+    # Power2Round across all 256 coeffs -> t1 in t_poly, t0 in t0_poly (batch leaf, 16B aligned)
+    lea rdi, [rsp + 16384]
+    lea rsi, [rsp + 17408]
+    lea rdx, [rsp + 16384]
+    call poly_power2round
 
 .Lkg_pack_t:
     imul eax, ebx, 320
@@ -301,10 +313,11 @@ mldsa65_keygen_derand:
     mov ecx, 1952
     call shake256_once
 
-    # 6. Zeroize secret stack
+    # 6. Zeroize secret stack & SIMD vector registers
     mov rdi, rsp
     mov esi, 18696
     call ct_zeroize
+    call ct_zeroize_regs
 
     add rsp, 18696
     pop r15
@@ -313,11 +326,16 @@ mldsa65_keygen_derand:
     pop r12
     pop rbp
     pop rbx
+.Lkg_null:
     ret
 
 # int mldsa65_keygen(uint8_t pk[1952] /*rdi*/, uint8_t sk[4032] /*rsi*/)
 .global mldsa65_keygen
 mldsa65_keygen:
+    test rdi, rdi
+    jz .Lkgr_null
+    test rsi, rsi
+    jz .Lkgr_null
     push r12
     push r13
     sub rsp, 40                 # 32B xi + align (2 pushes + 40 -> rsp%16==0!)
@@ -349,14 +367,26 @@ mldsa65_keygen:
     pop r13
     pop r12
     ret
+.Lkgr_null:
+    mov eax, -1
+    ret
 
 # ==============================================================================
 # FIPS 204 Algorithm 7: ML-DSA-65.Sign_internal(sk, mu[64], rnd[32])
-# void mldsa65_sign_internal(uint8_t sig[3309] /*rdi*/, const uint8_t mu[64] /*rsi*/,
-#                            const uint8_t sk[4032] /*rdx*/, const uint8_t rnd[32] /*rcx*/)
+# int mldsa65_sign_internal(uint8_t sig[3309] /*rdi*/, const uint8_t mu[64] /*rsi*/,
+#                           const uint8_t sk[4032] /*rdx*/, const uint8_t rnd[32] /*rcx*/)
+# Returns 0 on success, -1 if sk has out-of-range eta nibbles or kappa exceeds 16-bit bound.
 # ==============================================================================
 .global mldsa65_sign_internal
 mldsa65_sign_internal:
+    test rdi, rdi
+    jz .Lsg_null
+    test rsi, rsi
+    jz .Lsg_null
+    test rdx, rdx
+    jz .Lsg_null
+    test rcx, rcx
+    jz .Lsg_null
     push rbx
     push rbp
     push r12
@@ -395,6 +425,7 @@ mldsa65_sign_internal:
     #   [rsp + 80640 .. 80647]: kappa        (    8 B)
     #   [rsp + 80648 .. 80655]: saved_sig    (    8 B)
     #   [rsp + 80656 .. 80663]: saved_sk     (    8 B)
+    #   [rsp + 80664 .. 80711]: ctilde_tmp   (   48 B — staged until acceptance)
 
     mov qword ptr [rsp + 80648], rdi    # sig[3309]
     mov qword ptr [rsp + 80656], rdx    # sk[4032]
@@ -428,7 +459,8 @@ mldsa65_sign_internal:
     mov ecx, 128
     call shake256_once
 
-    # 2. Unpack & NTT secret vectors s1[0..4], s2[0..5], t0[0..5]
+    # 2. Unpack, constant-time validate (nibbles <= 2*ETA = 8), & NTT secret vectors s1, s2, t0
+    xor r15d, r15d                      # sk_bad_accum
     xor ebx, ebx
 .Lsg_s1:
     mov eax, ebx
@@ -438,7 +470,8 @@ mldsa65_sign_internal:
     shl eax, 7
     lea rsi, [r12 + 128 + rax]
     mov rdi, r14
-    call polyeta4_unpack
+    call polyeta4_unpack_checked
+    or r15d, eax
     mov rdi, r14
     call poly_ntt
     inc ebx
@@ -454,12 +487,16 @@ mldsa65_sign_internal:
     shl eax, 7
     lea rsi, [r12 + 768 + rax]
     mov rdi, r14
-    call polyeta4_unpack
+    call polyeta4_unpack_checked
+    or r15d, eax
     mov rdi, r14
     call poly_ntt
     inc ebx
     cmp ebx, 6
     jb .Lsg_s2
+
+    test r15d, r15d
+    jnz .Lsg_err
 
     xor ebx, ebx
 .Lsg_t0:
@@ -501,6 +538,8 @@ mldsa65_sign_internal:
 
 .Lsg_rej:
     mov r15, qword ptr [rsp + 80640]    # kappa
+    cmp r15, 65530                      # prevent 16-bit nonce wraparound (kappa + L - 1 <= 65534)
+    ja .Lsg_err
     add qword ptr [rsp + 80640], 5      # kappa += L (5)
 
     # 4a. Sample y[0..4] = ExpandMask(rhopp, kappa + j), copy to z[0..4] and NTT(z)
@@ -547,19 +586,9 @@ mldsa65_sign_internal:
     call poly_caddq                     # w[i] in [0, Q-1]
 
     # HighBits(w[i]) -> w1_poly, pack -> mu_w1[64 + i*128]
-    xor ecx, ecx
-.Lsg_hb:
-    cmp ecx, 256
-    jae .Lsg_pack_w1
-    push rcx
-    mov edi, dword ptr [r14 + rcx*4]
-    lea rsi, [rsp + 78848 + 8]          # scratch a0 (overwrite unused slot)
-    call decompose_scalar
-    pop rcx
-    mov dword ptr [rsp + 77824 + rcx*4], eax
-    inc ecx
-    jmp .Lsg_hb
-.Lsg_pack_w1:
+    lea rdi, [rsp + 77824]
+    mov rsi, r14
+    call poly_highbits
     mov eax, ebx
     shl eax, 7                          # i * 128
     lea rdi, [rsp + 79808 + 64 + rax]   # mu_w1[64 + i*128]
@@ -569,8 +598,8 @@ mldsa65_sign_internal:
     cmp ebx, 6
     jb .Lsg_w
 
-    # 4c. c_tilde = SHAKE256(mu || w1_packed, 48) directly into sig[0..47]!
-    mov rdi, qword ptr [rsp + 80648]    # sig[0..47]
+    # 4c. c_tilde = SHAKE256(mu || w1_packed, 48) into stack staging buffer until accepted!
+    lea rdi, [rsp + 80664]              # ctilde_tmp[48]
     mov esi, 48
     lea rdx, [rsp + 79808]              # mu || w1_packed (832B)
     mov ecx, 832
@@ -578,12 +607,13 @@ mldsa65_sign_internal:
 
     # 4d. c_hat = NTT(SampleInBall(c_tilde))
     lea rdi, [rsp + 76800]
-    mov rsi, qword ptr [rsp + 80648]
+    lea rsi, [rsp + 80664]
     call poly_challenge
     lea rdi, [rsp + 76800]
     call poly_ntt
 
-    # 4e. z[j] = y[j] + InvNTT(c_hat * s1_hat[j]); reject if ||z||_inf >= GAMMA1 - BETA (524092)
+    # 4e. z[j] = y[j] + InvNTT(c_hat * s1_hat[j]); constant-time norm check across ALL 5 polys
+    xor ebp, ebp                        # fail_accum
     xor ebx, ebx
 .Lsg_z:
     mov eax, ebx
@@ -606,18 +636,20 @@ mldsa65_sign_internal:
     mov rdi, r14
     mov esi, 524092                     # GAMMA1 - BETA
     call poly_chknorm
-    test eax, eax
-    jnz .Lsg_rej
+    or ebp, eax
     inc ebx
     cmp ebx, 5
     jb .Lsg_z
+    test ebp, ebp
+    jnz .Lsg_rej
 
-    # 4f. w0[i] = w[i] - InvNTT(c_hat * s2_hat[i]); reject if ||LowBits(w0[i])||_inf >= GAMMA2 - BETA (261692)
+    # 4f. w0[i] = w[i] - InvNTT(c_hat * s2_hat[i]); constant-time LowBits check across ALL 6 polys
+    xor ebp, ebp                        # fail_accum
     xor ebx, ebx
 .Lsg_r0:
     mov eax, ebx
     shl eax, 10
-    lea r14, [rsp + 64512 + rax]        # &w0[i] (will store w - cs2!)
+    lea r14, [rsp + 64512 + rax]        # &w0[i] (stores w - cs2)
     lea rdx, [rsp + 35840 + rax]        # &s2_hat[i]
     mov rdi, r14
     lea rsi, [rsp + 76800]
@@ -634,40 +666,23 @@ mldsa65_sign_internal:
     mov rdi, r14
     call poly_reduce32
 
-    # Check LowBits(freeze(w0[i])) < 261692 across all 256 coeffs
-    xor ecx, ecx
-.Lsg_lb:
-    cmp ecx, 256
-    jae .Lsg_r0_next
-    push rcx
-    mov edi, dword ptr [r14 + rcx*4]
-    call freeze_scalar
-    mov edi, eax
-    lea rsi, [rsp + 78848 + 8]          # low bits a0
-    call decompose_scalar
-    pop rcx
-    mov eax, dword ptr [rsp + 78848]    # a0
-    mov edx, eax
-    sar edx, 31
-    xor eax, edx
-    sub eax, edx                        # |a0|
-    cmp eax, 261692                     # GAMMA2 - BETA
-    jae .Lsg_rej
-    inc ecx
-    jmp .Lsg_lb
-.Lsg_r0_next:
+    mov rdi, r14
+    mov esi, 261692                     # GAMMA2 - BETA
+    call poly_lowbits_chknorm
+    or ebp, eax
     inc ebx
     cmp ebx, 6
     jb .Lsg_r0
+    test ebp, ebp
+    jnz .Lsg_rej
 
-    # 4g. h_poly[i] = InvNTT(c_hat * t0_hat[i]); reject if ||ct0||_inf >= GAMMA2 (261888)
-    #     Then compute exact FIPS 204 MakeHint(-ct0[i], w0[i] + ct0[i]) and reject if wt(h) > OMEGA (55)!
-    xor ebp, ebp                        # total_hints = 0
+    # 4g. h_poly[i] = InvNTT(c_hat * t0_hat[i]); constant-time norm check across ALL 6 polys
+    xor ebp, ebp                        # fail_accum
     xor ebx, ebx                        # i = 0..5
-.Lsg_h:
+.Lsg_ct0:
     mov eax, ebx
     shl eax, 10
-    lea r14, [rsp + 70656 + rax]        # &h[i] (first holds ct0[i], then overwritten with hint bits!)
+    lea r14, [rsp + 70656 + rax]        # &h[i] (holds ct0[i])
     lea rdx, [rsp + 41984 + rax]        # &t0_hat[i]
     mov rdi, r14
     lea rsi, [rsp + 76800]
@@ -679,39 +694,36 @@ mldsa65_sign_internal:
     mov rdi, r14
     mov esi, 261888                     # GAMMA2
     call poly_chknorm
-    test eax, eax
+    or ebp, eax
+    inc ebx
+    cmp ebx, 6
+    jb .Lsg_ct0
+    test ebp, ebp
     jnz .Lsg_rej
 
-    # Compute exact MakeHint(-ct0[i][j], w0[i][j] + ct0[i][j]) for j = 0..255
+    # Compute exact FIPS 204 MakeHint(-ct0[i], w0[i] + ct0[i]) across ALL 6 polys, then check wt(h) <= 55
+    xor ebp, ebp                        # total_hints = 0
+    xor ebx, ebx
+.Lsg_h:
     mov eax, ebx
     shl eax, 10
-    lea r13, [rsp + 64512 + rax]        # &w0[i]
-    xor ecx, ecx
-.Lsg_mh:
-    cmp ecx, 256
-    jae .Lsg_h_next
-    push rcx
-    mov eax, dword ptr [r14 + rcx*4]    # ct0
-    mov esi, dword ptr [r13 + rcx*4]    # w0 = w - cs2
-    add esi, eax                        # r = w - cs2 + ct0
-    mov edi, eax
-    neg edi                             # z = -ct0
-    call make_hint_exact
-    pop rcx
-    mov dword ptr [r14 + rcx*4], eax    # store hint bit (0 or 1)
+    lea rdi, [rsp + 70656 + rax]        # h[i] (in-place over ct0[i])
+    mov rsi, rdi                        # ct0[i]
+    lea rdx, [rsp + 64512 + rax]        # w0[i]
+    call poly_make_hint
     add ebp, eax
-    inc ecx
-    jmp .Lsg_mh
-
-.Lsg_h_next:
-    cmp ebp, 55                         # wt(h) > OMEGA (55)?
-    ja .Lsg_rej
     inc ebx
     cmp ebx, 6
     jb .Lsg_h
+    cmp ebp, 55                         # wt(h) > OMEGA (55)?
+    ja .Lsg_rej
 
-    # 5. Accepted! Pack z[0..4] -> sig[48..3247] and h[0..5] -> sig[3248..3308]
+    # 5. Accepted! Copy c_tilde -> sig[0..47], pack z[0..4] -> sig[48..3247] and h[0..5] -> sig[3248..3308]
     mov r12, qword ptr [rsp + 80648]    # sig[3309]
+    mov rdi, r12
+    lea rsi, [rsp + 80664]
+    mov ecx, 48
+    rep movsb
     xor ebx, ebx
 .Lsg_pz:
     imul eax, ebx, 640
@@ -728,11 +740,13 @@ mldsa65_sign_internal:
     lea rsi, [rsp + 70656]
     call hint_pack
 
-    # 6. Zeroize all 85 KiB of secret stack material!
+    # 6. Zeroize all 85 KiB of secret stack material & SIMD vector registers!
     mov rdi, rsp
     mov esi, 85256
     call ct_zeroize
+    call ct_zeroize_regs
 
+    xor eax, eax
     add rsp, 85256
     pop r15
     pop r14
@@ -740,6 +754,27 @@ mldsa65_sign_internal:
     pop r12
     pop rbp
     pop rbx
+    ret
+
+.Lsg_err:
+    mov rdi, qword ptr [rsp + 80648]
+    mov esi, 3309
+    call ct_zeroize
+    mov rdi, rsp
+    mov esi, 85256
+    call ct_zeroize
+    call ct_zeroize_regs
+    mov eax, -1
+    add rsp, 85256
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.Lsg_null:
+    mov eax, -1
     ret
 
 # ==============================================================================
@@ -750,6 +785,12 @@ mldsa65_sign_internal:
 # ==============================================================================
 .global mldsa65_verify_internal
 mldsa65_verify_internal:
+    test rdi, rdi
+    jz .Lv_null
+    test rsi, rsi
+    jz .Lv_null
+    test rdx, rdx
+    jz .Lv_null
     push rbx
     push rbp
     push r12
@@ -873,19 +914,10 @@ mldsa65_verify_internal:
     # Apply UseHint(h[i], w_poly) across all 256 coeffs -> store in t1_poly, pack -> mu_w1
     mov eax, ebx
     shl eax, 10
-    lea r14, [rsp + 5120 + rax] # &h[i]
-    xor ecx, ecx
-.Lv_uh:
-    cmp ecx, 256
-    jae .Lv_pw1
-    push rcx
-    mov edi, dword ptr [rsp + 18432 + 8 + rcx*4]
-    mov esi, dword ptr [r14 + rcx*4]
-    call use_hint_scalar
-    pop rcx
-    mov dword ptr [rsp + 17408 + rcx*4], eax
-    inc ecx
-    jmp .Lv_uh
+    lea rdi, [rsp + 17408]
+    lea rsi, [rsp + 18432]
+    lea rdx, [rsp + 5120 + rax] # &h[i]
+    call poly_use_hint
 
 .Lv_pw1:
     mov eax, ebx
@@ -931,6 +963,9 @@ mldsa65_verify_internal:
     pop rbp
     pop rbx
     ret
+.Lv_null:
+    mov eax, -1
+    ret
 
 # ==============================================================================
 # High-Level FIPS 204 Pure ML-DSA-65 Sign (Hedged or Deterministic) & Verify
@@ -940,6 +975,10 @@ mldsa65_verify_internal:
 #                         ctx /*rcx*/, ctxlen /*r8*/, sk[4032] /*r9*/)
 .global mldsa65_sign_hedged
 mldsa65_sign_hedged:
+    test rdi, rdi
+    jz .Lsh_null
+    test r9, r9
+    jz .Lsh_null
     push r12
     push r13
     push r14
@@ -971,11 +1010,12 @@ mldsa65_sign_hedged:
     mov rdx, r13                # sk
     lea rcx, [rsp + 64]         # rnd
     call mldsa65_sign_internal
+    mov r14d, eax
 
     mov rdi, rsp
     mov esi, 96
     call ct_zeroize
-    xor eax, eax
+    mov eax, r14d
     add rsp, 104
     pop r14
     pop r13
@@ -991,11 +1031,18 @@ mldsa65_sign_hedged:
     pop r13
     pop r12
     ret
+.Lsh_null:
+    mov eax, -1
+    ret
 
 # int mldsa65_sign_deterministic(sig[3309] /*rdi*/, msg /*rsi*/, mlen /*rdx*/,
 #                                ctx /*rcx*/, ctxlen /*r8*/, sk[4032] /*r9*/)
 .global mldsa65_sign_deterministic
 mldsa65_sign_deterministic:
+    test rdi, rdi
+    jz .Lsd_null
+    test r9, r9
+    jz .Lsd_null
     push r12
     push r13
     push r14
@@ -1024,11 +1071,12 @@ mldsa65_sign_deterministic:
     mov rdx, r13
     lea rcx, [rsp + 64]
     call mldsa65_sign_internal
+    mov r14d, eax
 
     mov rdi, rsp
     mov esi, 96
     call ct_zeroize
-    xor eax, eax
+    mov eax, r14d
     add rsp, 104
     pop r14
     pop r13
@@ -1044,11 +1092,18 @@ mldsa65_sign_deterministic:
     pop r13
     pop r12
     ret
+.Lsd_null:
+    mov eax, -1
+    ret
 
 # int mldsa65_verify(sig[3309] /*rdi*/, msg /*rsi*/, mlen /*rdx*/,
 #                    ctx /*rcx*/, ctxlen /*r8*/, pk[1952] /*r9*/)
 .global mldsa65_verify
 mldsa65_verify:
+    test rdi, rdi
+    jz .Lvf_null
+    test r9, r9
+    jz .Lvf_null
     push r12
     push r13
     push r14
@@ -1095,6 +1150,9 @@ mldsa65_verify:
     pop r14
     pop r13
     pop r12
+    ret
+.Lvf_null:
+    mov eax, -1
     ret
 
 .section .note.GNU-stack,"",@progbits

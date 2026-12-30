@@ -117,6 +117,8 @@ use_hint_scalar:
 # ==============================================================================
 .global poly_chknorm
 poly_chknorm:
+    test esi, esi
+    jle .Lcn_bad_b
     xor ecx, ecx
     xor r8d, r8d                    # fail_accum
     lea r9d, [rsi - 1]              # B - 1
@@ -136,6 +138,212 @@ poly_chknorm:
     jmp .Lcn_loop
 .Lcn_done:
     mov eax, r8d
+    ret
+.Lcn_bad_b:
+    mov eax, 1
+    ret
+
+# ==============================================================================
+# Batch Constant-Time Zero-Div Polynomial Auxiliaries (Leaf Functions, 0 Calls)
+# ==============================================================================
+
+# void poly_power2round(int32_t a1[256] /*rdi*/, int32_t a0[256] /*rsi*/, const int32_t a[256] /*rdx*/)
+# Supports in-place a1 == a. Input a[i] must be canonical in [0, Q-1].
+.global poly_power2round
+poly_power2round:
+    xor ecx, ecx
+.Lpp2r:
+    cmp ecx, 256
+    jae .Lpp2r_d
+    mov r8d, dword ptr [rdx + rcx*4]
+    lea eax, [r8 + 4095]
+    sar eax, 13
+    mov r9d, eax
+    shl r9d, 13
+    sub r8d, r9d
+    mov dword ptr [rdi + rcx*4], eax
+    mov dword ptr [rsi + rcx*4], r8d
+    inc ecx
+    jmp .Lpp2r
+.Lpp2r_d:
+    ret
+
+# void poly_highbits(int32_t a1[256] /*rdi*/, const int32_t a[256] /*rsi*/)
+# Input a[i] must be canonical in [0, Q-1].
+.global poly_highbits
+poly_highbits:
+    xor ecx, ecx
+.Lphb:
+    cmp ecx, 256
+    jae .Lphb_d
+    mov edx, dword ptr [rsi + rcx*4]
+    lea eax, [rdx + 127]
+    sar eax, 7
+    imul eax, eax, 1025
+    add eax, 2097152
+    sar eax, 22
+    and eax, 15
+    mov dword ptr [rdi + rcx*4], eax
+    inc ecx
+    jmp .Lphb
+.Lphb_d:
+    ret
+
+# int poly_lowbits_chknorm(const int32_t a[256] /*rdi*/, int32_t B /*esi*/) -> 0 OK, 1 FAIL
+# Constant-time scan over ALL 256 coeffs (zero early-exit branches on secret low bits!).
+.global poly_lowbits_chknorm
+poly_lowbits_chknorm:
+    test esi, esi
+    jle .Lplbc_bad
+    xor ecx, ecx
+    xor r8d, r8d                    # fail_accum
+    lea r9d, [rsi - 1]              # B - 1
+.Lplbc_loop:
+    cmp ecx, 256
+    jae .Lplbc_done
+    mov r10d, dword ptr [rdi + rcx*4]
+    lea eax, [r10 + 4194304]
+    sar eax, 23
+    imul eax, eax, 8380417
+    sub r10d, eax                   # reduce32
+    mov eax, r10d
+    sar eax, 31
+    and eax, 8380417
+    add r10d, eax                   # freeze -> [0, Q-1]
+
+    lea eax, [r10 + 127]
+    sar eax, 7
+    imul eax, eax, 1025
+    add eax, 2097152
+    sar eax, 22
+    and eax, 15
+    imul edx, eax, 523776
+    sub r10d, edx                   # a0
+    mov eax, 4190208
+    sub eax, r10d
+    sar eax, 31
+    and eax, 8380417
+    sub r10d, eax                   # centered a0 in [-GAMMA2, GAMMA2]
+
+    mov edx, r10d
+    sar edx, 31
+    xor r10d, edx
+    sub r10d, edx                   # abs(a0)
+    mov edx, r9d
+    sub edx, r10d                   # (B - 1) - abs(a0) < 0 iff abs >= B
+    shr edx, 31
+    or r8d, edx
+    inc ecx
+    jmp .Lplbc_loop
+.Lplbc_done:
+    mov eax, r8d
+    ret
+.Lplbc_bad:
+    mov eax, 1
+    ret
+
+# uint32_t poly_make_hint(int32_t h[256] /*rdi*/, const int32_t ct0[256] /*rsi*/, const int32_t w0[256] /*rdx*/)
+# Computes MakeHint(-ct0[i], w0[i] + ct0[i]) = (HighBits(w0+ct0) != HighBits(w0)) branchlessly.
+# Supports in-place h == ct0. Returns hint Hamming weight in eax.
+.global poly_make_hint
+poly_make_hint:
+    xor ecx, ecx
+    xor r8d, r8d
+.Lpmh_loop:
+    cmp ecx, 256
+    jae .Lpmh_done
+    mov r9d, dword ptr [rdx + rcx*4]    # w0
+    mov r10d, dword ptr [rsi + rcx*4]   # ct0
+    add r10d, r9d                       # r = w0 + ct0
+
+    lea eax, [r10 + 4194304]
+    sar eax, 23
+    imul eax, eax, 8380417
+    sub r10d, eax
+    mov eax, r10d
+    sar eax, 31
+    and eax, 8380417
+    add r10d, eax                       # freeze(w0 + ct0)
+    lea r11d, [r10 + 127]
+    sar r11d, 7
+    imul r11d, r11d, 1025
+    add r11d, 2097152
+    sar r11d, 22
+    and r11d, 15                        # r1 = HighBits(w0 + ct0)
+
+    lea eax, [r9 + 4194304]
+    sar eax, 23
+    imul eax, eax, 8380417
+    sub r9d, eax
+    mov eax, r9d
+    sar eax, 31
+    and eax, 8380417
+    add r9d, eax                        # freeze(w0)
+    lea eax, [r9 + 127]
+    sar eax, 7
+    imul eax, eax, 1025
+    add eax, 2097152
+    sar eax, 22
+    and eax, 15                         # v1 = HighBits(w0)
+
+    xor eax, r11d
+    mov r10d, eax
+    neg r10d
+    or eax, r10d
+    shr eax, 31                         # 1 iff r1 != v1, else 0
+    mov dword ptr [rdi + rcx*4], eax
+    add r8d, eax
+    inc ecx
+    jmp .Lpmh_loop
+.Lpmh_done:
+    mov eax, r8d
+    ret
+
+# void poly_use_hint(int32_t out[256] /*rdi*/, const int32_t a[256] /*rsi*/, const int32_t h[256] /*rdx*/)
+.global poly_use_hint
+poly_use_hint:
+    xor ecx, ecx
+.Lpuh_loop:
+    cmp ecx, 256
+    jae .Lpuh_done
+    mov r8d, dword ptr [rsi + rcx*4]
+    lea eax, [r8 + 4194304]
+    sar eax, 23
+    imul eax, eax, 8380417
+    sub r8d, eax
+    mov eax, r8d
+    sar eax, 31
+    and eax, 8380417
+    add r8d, eax                        # freeze(a) -> [0, Q-1]
+
+    lea eax, [r8 + 127]
+    sar eax, 7
+    imul eax, eax, 1025
+    add eax, 2097152
+    sar eax, 22
+    and eax, 15                         # a1
+    imul r9d, eax, 523776
+    sub r8d, r9d
+    mov r9d, 4190208
+    sub r9d, r8d
+    sar r9d, 31
+    and r9d, 8380417
+    sub r8d, r9d                        # a0
+
+    mov r9d, r8d
+    neg r9d
+    sar r9d, 31
+    and r9d, 2
+    dec r9d                             # +1 if a0 > 0, -1 if a0 <= 0
+    mov r10d, dword ptr [rdx + rcx*4]   # hint (0 or 1)
+    neg r10d
+    and r9d, r10d
+    add eax, r9d
+    and eax, 15
+    mov dword ptr [rdi + rcx*4], eax
+    inc ecx
+    jmp .Lpuh_loop
+.Lpuh_done:
     ret
 
 # ==============================================================================
@@ -203,18 +411,16 @@ polyt1_unpack:
     movzx eax, byte ptr [rsi + r9 + 0]
     movzx edx, byte ptr [rsi + r9 + 1]
     movzx r10d, byte ptr [rsi + r9 + 2]
-    movzx r11d, byte ptr [rsi + r9 + 3]
     movzx ebx, byte ptr [rsi + r9 + 4]
 
     # c0 = (b0 | (b1 << 8)) & 0x3FF
-    mov r11d, r11d
-    push r11
     mov r11d, edx
     shl r11d, 8
     or eax, r11d
     and eax, 0x3FF
     mov dword ptr [rdi + r8*4 + 0], eax
-    pop r11
+
+    movzx r11d, byte ptr [rsi + r9 + 3]
 
     # c1 = ((b1 >> 2) | (b2 << 6)) & 0x3FF
     shr edx, 2
@@ -514,6 +720,40 @@ polyeta4_unpack:
 .Lpe4u_d:
     ret
 
+# int polyeta4_unpack_checked(int32_t a[256] /*rdi*/, const uint8_t r[128] /*rsi*/)
+# Constant-time unpack + FIPS 204 nibble range check (all nibbles <= 2*ETA = 8).
+# Returns 0 if valid, 1 if any nibble > 8 (corrupted secret key).
+.global polyeta4_unpack_checked
+polyeta4_unpack_checked:
+    xor ecx, ecx
+    xor r10d, r10d                  # bad_mask
+.Lpe4uc:
+    cmp ecx, 128
+    jae .Lpe4uc_d
+    movzx eax, byte ptr [rsi + rcx]
+    mov edx, eax
+    and eax, 0x0F                   # t0
+    shr edx, 4                      # t1
+    mov r11d, 8
+    sub r11d, eax
+    shr r11d, 31
+    or r10d, r11d
+    mov r11d, 8
+    sub r11d, edx
+    shr r11d, 31
+    or r10d, r11d
+    mov r8d, 4
+    sub r8d, eax
+    mov dword ptr [rdi + rcx*8 + 0], r8d
+    mov r9d, 4
+    sub r9d, edx
+    mov dword ptr [rdi + rcx*8 + 4], r9d
+    inc ecx
+    jmp .Lpe4uc
+.Lpe4uc_d:
+    mov eax, r10d
+    ret
+
 # void polyz20_pack(uint8_t r[640] /*rdi*/, const int32_t a[256] /*rsi*/)
 # 2 coeffs (t = GAMMA1 - a = 524288 - a) -> 5 bytes (128 groups = 640B)
 .global polyz20_pack
@@ -628,6 +868,8 @@ hint_pack:
     lea r9, [r8 + rdx]
     cmp dword ptr [rsi + r9*4], 0
     je .Lhp_next_j
+    cmp ebx, 55                     # strict OMEGA=55 bounds guard against caller overflow
+    jae .Lhp_next_j
     mov byte ptr [r12 + rbx], dl
     inc ebx
 .Lhp_next_j:
@@ -748,23 +990,20 @@ poly_uniform_a:
     call keccak_ctx_finalize
 
     xor ebx, ebx                # ctr = 0..255
+    xor r13d, r13d              # pos in 168-byte SHAKE128 block (168 = 56 * 3 exact!)
 .Lpua_loop:
     cmp ebx, 256
     jae .Lpua_done
+    cmp r13d, 168
+    jb .Lpua_read
     mov rdi, rsp
-    lea rsi, [rsp + 248]
-    mov edx, 3
-    mov ecx, 168
-    call keccak_ctx_squeeze
-
-    movzx eax, byte ptr [rsp + 248]
-    movzx edx, byte ptr [rsp + 249]
-    shl edx, 8
-    or eax, edx
-    movzx edx, byte ptr [rsp + 250]
-    and edx, 0x7F
-    shl edx, 16
-    or eax, edx
+    call keccak_f1600
+    xor r13d, r13d
+.Lpua_read:
+    # r13d <= 165 -> 4-byte load stays within 200B state; mask to low 23 bits!
+    mov eax, dword ptr [rsp + r13]
+    add r13d, 3
+    and eax, 0x7FFFFF
     cmp eax, 8380417
     jae .Lpua_loop
     mov dword ptr [r12 + rbx*4], eax
@@ -811,16 +1050,18 @@ poly_uniform_eta4:
     call keccak_ctx_finalize
 
     xor ebx, ebx
+    xor r13d, r13d              # pos in 136-byte SHAKE256 block
 .Lpue_loop:
     cmp ebx, 256
     jae .Lpue_done
+    cmp r13d, 136
+    jb .Lpue_read
     mov rdi, rsp
-    lea rsi, [rsp + 280]
-    mov edx, 1
-    mov ecx, 136
-    call keccak_ctx_squeeze
-
-    movzx eax, byte ptr [rsp + 280]
+    call keccak_f1600
+    xor r13d, r13d
+.Lpue_read:
+    movzx eax, byte ptr [rsp + r13]
+    inc r13d
     mov edx, eax
     and eax, 0x0F               # t0
     shr edx, 4                  # t1
@@ -916,25 +1157,23 @@ poly_challenge:
     mov edx, 0x1F
     call keccak_ctx_finalize
 
-    # Squeeze 8-byte signs (LE u64)
-    mov rdi, rsp
-    lea rsi, [rsp + 208]
-    mov edx, 8
-    mov ecx, 136
-    call keccak_ctx_squeeze
-    mov r14, qword ptr [rsp + 208]  # signs
+    # Squeeze 8-byte signs directly from first finalized SHAKE256 block
+    mov r14, qword ptr [rsp + 0]    # signs
+    mov r13d, 8                     # pos in 136-byte SHAKE256 block
 
     mov ebx, 207                # i = 256 - TAU (49) = 207..255
 .Lpc_i:
     cmp ebx, 256
     jae .Lpc_done
 .Lpc_draw:
+    cmp r13d, 136
+    jb .Lpc_read
     mov rdi, rsp
-    lea rsi, [rsp + 216]
-    mov edx, 1
-    mov ecx, 136
-    call keccak_ctx_squeeze
-    movzx eax, byte ptr [rsp + 216] # j
+    call keccak_f1600
+    xor r13d, r13d
+.Lpc_read:
+    movzx eax, byte ptr [rsp + r13] # j
+    inc r13d
     cmp eax, ebx
     ja .Lpc_draw
 
@@ -970,6 +1209,19 @@ poly_challenge:
 # ==============================================================================
 .global polyvecl_pointwise_acc
 polyvecl_pointwise_acc:
+    push rdi
+    push rsi
+    push rdx
+    call cpuid_detect_isa
+    pop rdx
+    pop rsi
+    pop rdi
+    test eax, 4
+    jnz polyvecl_pointwise_acc_avx2
+    jmp polyvecl_pointwise_acc_scalar
+
+.global polyvecl_pointwise_acc_scalar
+polyvecl_pointwise_acc_scalar:
     push rbx
     push r12
     push r13
@@ -984,7 +1236,7 @@ polyvecl_pointwise_acc:
     mov rdi, r12
     mov rsi, r13
     mov rdx, r14
-    call poly_pointwise_mont
+    call poly_pointwise_mont_scalar
 
     # j = 1..4: out += pointwise_mont(a[j], b[j])
     mov ebx, 1
@@ -996,7 +1248,7 @@ polyvecl_pointwise_acc:
     mov rdi, rsp
     lea rsi, [r13 + rax]
     lea rdx, [r14 + rax]
-    call poly_pointwise_mont
+    call poly_pointwise_mont_scalar
     mov rdi, r12
     mov rsi, r12
     mov rdx, rsp
